@@ -1,0 +1,68 @@
+{
+ "order": 4,
+ "name": "NanoSAM",
+ "line": "Type a word, and it marks that object live",
+ "about": "Finds and outlines objects in the live picture from a typed name, without training. Made with NanoOWL and NanoSAM.",
+ "features": [
+  "Objects by name, for example “a glove”",
+  "Outline of each object, live",
+  "No training, no data set"
+ ],
+ "color": "#12372a",
+ "port": 7860,
+ "scheme": "https",
+ "dir": "~/Public/nanosam",
+ "licence": "Not decided yet",
+ "source": "https://github.com/ConanChang728/nanosam",
+ "tested": [
+  "Jetson Orin NX 16 GB, JetPack 6.2 (by its README)"
+ ],
+ "shots": [
+  {
+   "file": "page.jpg",
+   "text": "Its page, before a camera is started"
+  }
+ ],
+ "installed": "/usr/local/bin/sam-demo",
+ "process": "^[^ ]*python[0-9.]* -m webui\\.server",
+ "stop": "Ctrl+C in its terminal",
+ "readme": "README.md",
+ "branch": "master",
+ "needs": {
+  "box": "Jetson Orin NX, JetPack 6.2",
+  "memory": "16 GB",
+  "storage": "30 GB",
+  "also": "Internet to install"
+ },
+ "before": "Quit NVS and MeetBox before you install or start it: the installer restarts Docker, which stops them, and it needs their memory. Everybody on your network can open it, it has no sign-in.",
+ "scripts": {
+  "docker": true,
+  "load": "10 GB",
+  "time": "an hour or more, most of it at the first start",
+  "all": {"title": "Everything with one command", "text": "It sets up Docker and NVIDIA's parts, loads the code from GitHub and makes the command sam-demo. It asks for the password of the device.", "cmd": "~/deck/scripts/setup-device build && mkdir -p ~/Public && git clone https://github.com/ConanChang728/nanosam.git ~/Public/nanosam && sg docker -c 'bash ~/Public/nanosam/setup_host.sh'"},
+  "steps": [
+   {"title": "Get the device ready", "text": "Installs what NanoSAM needs and a new device does not have: Docker, Docker Compose, Docker's builder, git and NVIDIA's part that connects Docker with the graphics chip. What is there already stays. It asks for the password of the device.", "cmd": "~/deck/scripts/setup-device build"},
+   {"title": "Let this terminal use Docker", "text": "It counts for this terminal only, so do all next steps in the same one. Everywhere else it counts after you restart the device.", "cmd": "newgrp docker"},
+   {"title": "Load the code", "text": "Puts NanoSAM into the folder Public/nanosam.", "cmd": "mkdir -p ~/Public\ngit clone https://github.com/ConanChang728/nanosam.git ~/Public/nanosam\ncd ~/Public/nanosam"},
+   {"title": "Run its installer", "text": "Makes the command sam-demo and loads some more programs. It restarts Docker, and the device no longer goes to sleep by itself.", "cmd": "bash setup_host.sh"},
+   {"title": "Start it", "text": "The first start loads about 10 GB and prepares the AI models. Then press Open here in the Deck.", "cmd": "sam-demo"}
+  ]
+ },
+ "cli": [
+  {
+   "title": "Start",
+   "cmd": "sam-demo",
+   "text": "The first start downloads about 10 GB and prepares the models. Then press Open here. The browser warns once about the certificate: accept it."
+  },
+  {
+   "title": "Stop",
+   "cmd": "Ctrl+C",
+   "key": true,
+   "text": "Press it in the terminal where it runs."
+  }
+ ],
+ "limits": {
+  "ram": 16,
+  "disk": 30
+ }
+}

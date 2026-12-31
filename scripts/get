@@ -1,0 +1,29 @@
+#!/bin/bash
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+# Gets the Deck from GitHub into ~/deck and starts it, or brings the one that is there up to date. From any folder:
+#   wget -qO- https://raw.githubusercontent.com/ConanChang728/deck/main/scripts/get | bash
+# Settings, the usage chart and the apps stay. It stops, and changes nothing, when ~/deck holds work that is not on GitHub.
+main() {
+  set -e; R="${DECK_REPO:-https://github.com/ConanChang728/deck.git}"; D="$HOME/deck"
+  die() { echo; echo "STOPPED, nothing was changed: $*"; exit 1; }
+  [ "$(id -u)" != 0 ] || die "run it as your normal user, without sudo"
+  command -v git >/dev/null || { echo "Installing git. It may ask for the password of the device."; sudo apt-get install -y -q git </dev/null >/dev/null || { sudo apt-get update -q </dev/null >/dev/null; sudo apt-get install -y -q git </dev/null >/dev/null; } || die "git could not be installed. Is the device on the internet?"; }
+  if [ -e "$D/.git" ]; then
+    cd "$D"; [ -f server.py ] && [ -f deck.json ] || die "$D is something else, not the Deck"
+    [ -z "$(git status --porcelain)" ] || die "$D holds changes that are not saved in Git"
+    git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null || die "$D holds work that is not on GitHub"
+    git fetch -q "$R" +main:refs/remotes/origin/main || die "GitHub does not answer"
+    git reset -q --hard refs/remotes/origin/main
+  else
+    N="$D.new"; rm -rf "$N"; if [ -e "$D" ] && ! [ -f "$D/server.py" ]; then die "$D is something else, not the Deck"; fi
+    git clone -q "$R" "$N" || die "GitHub does not answer"
+    if [ -e "$D" ]; then   # it came with the install files, without Git
+      systemctl --user stop deck 2>/dev/null || true; O="$D-old-$(date +%Y%m%d-%H%M%S)"
+      for x in data apps.local; do [ ! -e "$D/$x" ] || cp -a "$D/$x" "$N/"; done
+      mv "$D" "$O"; echo "The Deck from before is kept in $O"
+    fi
+    mv "$N" "$D"; cd "$D"
+  fi
+  echo "The Deck of $(git log -1 --format=%cd --date=format:'%d %b %Y, %H:%M')"; exec "$D/scripts/deck" install
+}
+main "$@"

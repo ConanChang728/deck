@@ -1,0 +1,68 @@
+{
+ "order": 3,
+ "name": "VLM",
+ "line": "Describes in words what a camera sees",
+ "about": "Point it at a camera, a picture or a video, and a vision model tells what is there. Changed version of NVIDIA’s live-vlm-webui.",
+ "features": [
+  "Webcam, IP camera, pictures or video files",
+  "Own question to the picture",
+  "Model gemma3:4b, about 3.5 s for a picture"
+ ],
+ "color": "#2b2350",
+ "port": 8090,
+ "scheme": "https",
+ "dir": "~/em_vlm",
+ "licence": "Apache-2.0",
+ "source": "https://github.com/ConanChang728/em_vlm",
+ "tested": [
+  "Jetson Orin, JetPack 6.2 (by its README)",
+  "Jetson Thor, JetPack 7 (by its README)"
+ ],
+ "shots": [
+  {
+   "file": "page.jpg",
+   "text": "Its page, before a camera is started"
+  }
+ ],
+ "installed": "~/.local/bin/em_vlm",
+ "process": "^[^ ]*python[0-9.]* (-u )?-m live_vlm_webui\\.server",
+ "stop": "em_vlm stop",
+ "readme": "README.md",
+ "branch": "main",
+ "needs": {
+  "box": "Jetson Orin, JetPack 6.2",
+  "memory": "16 GB",
+  "storage": "15 GB",
+  "also": "Internet to install"
+ },
+ "before": "Quit NVS and MeetBox before you start it: it needs their memory, and MeetBox uses the same port. Everybody on your network can open it, it has no sign-in.",
+ "scripts": {
+  "docker": false,
+  "load": "7 GB",
+  "time": "30 to 45 minutes",
+  "all": {"title": "Everything with one command", "text": "It loads the code from GitHub and runs its installer. It asks for the password of the device once.", "cmd": "sudo apt update && sudo apt install -y git && git clone https://github.com/ConanChang728/em_vlm.git ~/em_vlm && cd ~/em_vlm && ./install.sh"},
+  "steps": [
+   {"title": "Get git", "text": "Git loads code from GitHub. It asks for the password of the device.", "cmd": "sudo apt update && sudo apt install -y git"},
+   {"title": "Load the code", "text": "Puts VLM into the folder em_vlm.", "cmd": "git clone https://github.com/ConanChang728/em_vlm.git ~/em_vlm\ncd ~/em_vlm"},
+   {"title": "Run its installer", "text": "Loads the program Ollama and two AI models, and sets up VLM. Safe to run again.", "cmd": "./install.sh"},
+   {"title": "Make the command known", "text": "So that this terminal finds the command em_vlm. A new terminal knows it by itself.", "cmd": "source ~/.bashrc"},
+   {"title": "Start it", "text": "Then press Open here in the Deck.", "cmd": "em_vlm bg"}
+  ]
+ },
+ "cli": [
+  {
+   "title": "Start",
+   "cmd": "em_vlm bg",
+   "text": "Then press Open here. The browser warns once about the certificate: accept it."
+  },
+  {
+   "title": "Stop",
+   "cmd": "em_vlm stop\nollama stop gemma3:4b",
+   "text": "The second line gives the memory of the model back at once. Without it that takes up to 30 minutes."
+  }
+ ],
+ "limits": {
+  "ram": 16,
+  "disk": 15
+ }
+}

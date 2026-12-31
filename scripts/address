@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+"""A fixed address for this box, ending in .88 when that is free. Asks before it changes anything.
+  deck address        suggest one, ask, set it. If the router does not answer then, the old way comes back by itself
+  deck address back   the way it was before
+The network setting in use is not changed: a copy of it, "deck-fixed", gets the fixed address. Back = the copy is deleted."""
+import ipaddress as ip, json, os, pathlib, re, signal, subprocess, sys, time
+NAME, NOTE = "deck-fixed", pathlib.Path(os.environ.get("DECK_ETC", "/etc")) / "deck-address"
+
+
+def run(*c, sec=60):
+    try: r = subprocess.run(c, capture_output=True, text=True, timeout=sec, stdin=subprocess.DEVNULL); return r.returncode == 0, r.stdout.strip() or r.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as e: return False, type(e).__name__
+
+
+def table(*c):
+    ok, t = run("ip", "-j", "-4", *c); return json.loads(t or "[]") if ok else []
+
+
+def say(*a):
+    try: print(*a, flush=True)
+    except OSError: pass   # the window may be gone when the address changes
+
+
+def now():
+    """The connection that leads to the internet: device, router, own address, name of the setting."""
+    r = [x for x in table("route", "show", "default") if x.get("gateway") and "linkdown" not in x.get("flags", [])]
+    if not r: return None
+    r = min(r, key=lambda x: x.get("metric", 0)); a = [x for d in table("addr", "show", "dev", r["dev"]) for x in d["addr_info"] if x.get("scope") == "global"]
+    ok, con = run("nmcli", "-g", "GENERAL.CON-UUID", "device", "show", r["dev"]); ok2, name = run("nmcli", "-g", "connection.id", "connection", "show", con) if ok and con else (False, "")
+    return {"dev": r["dev"], "gw": r["gateway"], "me": ip.ip_interface(f"{a[0]['local']}/{a[0]['prefixlen']}"), "con": con, "name": name} if a and ok2 else None
+
+
+def answers(a, dev):
+    """Does somebody use this address? Also a device that ignores ping gives itself away by its network number."""
+    if run("ping", "-c1", "-W1", "-I", dev, str(a))[0]: return True
+    return bool(re.search(r"lladdr", run("ip", "neigh", "show", str(a), "dev", dev)[1]))
+
+
+def suggest(n):
+    """The same first three numbers as now, and 88. None when that is not possible."""
+    a = ip.ip_address(str(n["me"].ip).rsplit(".", 1)[0] + ".88"); return a if wrong(a, n) == "" else None
+
+
+def wrong(a, n):
+    net = n["me"].network
+    if a not in net: return f"{a} is not in the network of this box ({net})"
+    if a in (net.network_address, net.broadcast_address) or str(a) == n["gw"]: return f"{a} belongs to the network itself"
+    if a != n["me"].ip and answers(a, n["dev"]): return f"{a} is used by another device"
+    return ""
+
+
+def reach(n, sec=20):
+    end = time.time() + sec
+    while time.time() < end:
+        if answers(n["gw"], n["dev"]): return True
+        time.sleep(1)
+    return False
+
+
+def back(quiet=False):
+    try: old = NOTE.read_text().strip()
+    except OSError: old = ""
+    if not old: say("There is no fixed address from the deck."); return 1
+    ok, t = run("nmcli", "connection", "up", old)
+    if not ok: say("The old setting could not be started:", t); return 1
+    run("nmcli", "connection", "delete", NAME); NOTE.unlink(missing_ok=True); n = now()
+    if not quiet: say("The address is as before:", n["me"].ip if n else "unknown")
+    return 0
+
+
+def put(a, n):
+    dns = run("nmcli", "-g", "IP4.DNS", "device", "show", n["dev"])[1].replace(" | ", " ").split() or [n["gw"]]; run("nmcli", "connection", "delete", NAME)
+    NOTE.write_text(n["con"] + "\n")
+    ok, t = run("nmcli", "connection", "clone", "uuid", n["con"], NAME)
+    if ok: ok, t = run("nmcli", "connection", "modify", NAME, "connection.interface-name", n["dev"], "connection.autoconnect", "yes", "connection.autoconnect-priority", "100", "ipv4.method", "manual", "ipv4.addresses", f"{a}/{n['me'].network.prefixlen}", "ipv4.gateway", n["gw"], "ipv4.dns", ",".join(dns))
+    if ok: ok, t = run("nmcli", "--wait", "30", "connection", "up", NAME)
+    if ok and reach(n): return True
+    say("The router does not answer at the new address, so the old one comes back.", "" if ok else t); back(True); return False
+
+
+def main():
+    if os.geteuid(): say("Run it with sudo."); return 1
+    signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    if sys.argv[1:] == ["back"]: return back()
+    n = now()
+    if not n: say("No network that can get a fixed address was found. The address stays as it is."); return 0
+    if n["name"] == NAME: say(f"This box already has the fixed address {n['me'].ip}. To undo: ~/deck/scripts/deck address back"); return 0
+    s = suggest(n); say(f"\nThe address of this box now: {n['me'].ip}. The router may change it one day; a fixed one stays.")
+    if not s: say("An address ending in 88 is not free here.")
+    if os.environ.get("SSH_CONNECTION"): say("You are connected from another computer: this window stops when the address changes. Connect again with the new one.")
+    while True:
+        try: t = input(f"Fixed address [{s or 'no change'}], another one, or \"no\" to keep it as it is: ").strip().lower()
+        except EOFError: t = "no"
+        if t in ("no", "n") or not t and not s: say("The address stays as it is."); return 0
+        try: a = ip.IPv4Address(t) if t else s
+        except ValueError: say("That is not an address. Example:", s or n["me"].ip); continue
+        if w := wrong(a, n): say(w + "."); continue
+        break
+    say(f"Setting {a} …")
+    if put(a, n): say(f"The box now has the fixed address {a}. To undo: ~/deck/scripts/deck address back\nTip: in the router, keep {a} for this box, so that it gives it to nobody else."); return 0
+    return 1
+
+
+if __name__ == "__main__": sys.exit(main())

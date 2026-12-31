@@ -1,0 +1,147 @@
+{
+ "order": 2,
+ "name": "MeetBox",
+ "line": "Instant edge AI multi-lingual translation system",
+ "about": "Instant edge AI multi-lingual translation system. It listens in the meeting room, writes down what is said and translates it on the screen while people speak. No cloud, no internet.",
+ "features": [
+  "English, Chinese and Japanese, mixed in one meeting",
+  "Up to four languages on the screen at once",
+  "Minutes after the meeting",
+  "Sound and video saved, with play back",
+  "Works without internet"
+ ],
+ "color": "#3a2413",
+ "icon": "icon.svg",
+ "port": 8090,
+ "dir": "~/meetbox",
+ "start": [
+  "scripts/meetbox",
+  "start"
+ ],
+ "off": [
+  "scripts/meetbox",
+  "off"
+ ],
+ "data": {"name": "Saved meetings", "env": "MB_SAVED_DIR", "path": "~/Documents/MeetBox"},
+ "containers": "^meetbox-",
+ "health": "http://127.0.0.1:8090/api/state",
+ "lights": "http://127.0.0.1:8090/api/light",
+ "busy": [
+  {
+   "url": "http://127.0.0.1:8090/api/state",
+   "match": "\"live\": ?\\{",
+   "text": "A meeting is running. Press Stop there first"
+  },
+  {
+   "url": "http://127.0.0.1:8090/api/meetings",
+   "match": "\"status\": ?\"working\"",
+   "text": "It is still writing the minutes. Try again in a few minutes"
+  }
+ ],
+ "off_note": "No captions until you start it again.",
+ "licence": "AGPL-3.0",
+ "tested": [
+  "E5-N (EEP-150N), Jetson Orin NX 16 GB"
+ ],
+ "shots": [
+  {
+   "file": "captions.jpg",
+   "text": "Captions in two languages"
+  },
+  {
+   "file": "minutes.jpg",
+   "text": "Minutes after the meeting"
+  },
+  {
+   "file": "usage.jpg",
+   "text": "AI usage"
+  }
+ ],
+ "parts": [
+  {"name": "Captions", "url": "http://127.0.0.1:8092/health"},
+  {"name": "Translation", "url": "http://127.0.0.1:8091/health"}
+ ],
+ "needs": {
+  "box": "Jetson Orin NX, JetPack 6.2",
+  "memory": "16 GB",
+  "storage": "40 GB",
+  "also": "Microphone and screen"
+ },
+ "limits": {
+  "ram": 16,
+  "disk": 40,
+  "ports": [
+   8090,
+   8091,
+   8092,
+   8093
+  ],
+  "mic": true,
+  "screen": true
+ },
+ "scripts": {
+  "docker": true,
+  "load": "11 GB",
+  "time": "45 minutes to 2 hours",
+  "images": ["meetbox-llama:v1.2.0", "meetbox-face:v2", "meetbox-app:latest"],
+  "all": {"title": "Everything with one command", "text": "It installs Docker, Docker Compose and NVIDIA's parts, loads the code and the AI models, builds MeetBox, makes its icon and starts it. It asks for the password of the device, and once for your yes to NVIDIA's licence. If it stops, paste the same line again: it goes on where it was.", "cmd": "wget -qO- https://conan.up.railway.app/app/meetbox.sh | bash", "other": "wget -qO- https://raw.githubusercontent.com/ConanChang728/meetbox/main/meetbox_install.sh | bash"},
+  "steps": [
+   {"title": "Get the device ready", "text": "Installs what MeetBox needs and a new device does not have: Docker, Docker Compose, Docker's builder, git and NVIDIA's part that connects Docker with the graphics chip. What is there already stays. It asks for the password of the device.", "cmd": "~/deck/scripts/setup-device build"},
+   {"title": "Let this terminal use Docker", "text": "It counts for this terminal only, so do all next steps in the same one. Everywhere else it counts after you restart the device.", "cmd": "newgrp docker"},
+   {"title": "Check Docker", "text": "Each line must answer with a version, the last one with the word nvidia. If one does not, do step 1 again.", "cmd": "docker version\ndocker compose version\ndocker buildx version\ndocker info | grep -o -m1 nvidia"},
+   {"title": "Get MeetBox and make its settings file", "text": "Puts MeetBox into the folder meetbox. The last line lets only this device open the page. Leave it out for every device on your network: MeetBox has no password.", "cmd": "git clone https://github.com/ConanChang728/meetbox.git ~/meetbox\ncd ~/meetbox\ncp .env.example .env\nsed -i 's/^MB_HOST=.*/MB_HOST=127.0.0.1/' .env"},
+   {"title": "Load the AI models", "text": "5.8 GB. If the connection breaks, run it again: it goes on where it was.", "cmd": "scripts/get-models"},
+   {"title": "Build MeetBox", "text": "The longest step. It loads 5.6 GB from NVIDIA, under NVIDIA's own licence, then builds the programs on this device.", "cmd": "docker compose build"},
+   {"title": "Make the icon and start", "text": "Puts MeetBox on the desktop, starts it and opens its page.", "cmd": "scripts/install-launcher.sh\n~/.local/bin/meetbox start"}
+  ]
+ },
+ "install": {
+  "online": {
+   "code": {"git": "https://github.com/ConanChang728/meetbox.git", "commit": "4281349e6389f7ddf9b4ef8c281936159e0587f6"},
+   "files": [
+    {"path": "models/gemma/gemma-4-E4B-it-Q4_0.gguf", "size": 4590807392, "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2", "url": "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf"},
+    {"path": "models/gpu/Qwen3-ASR-0.6B-Q8_0.gguf", "size": 804749536, "sha256": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d", "url": "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf"},
+    {"path": "models/gpu/mmproj-Qwen3-ASR-0.6B-BF16.gguf", "size": 378575584, "sha256": "64b9f36d7696ef6bab23c57350b96eaf076b0bfac10e1d431c160f5e0be66407", "url": "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-BF16.gguf"},
+    {"path": "models/silero_vad.onnx", "size": 643854, "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"}
+   ],
+   "pull": [{"image": "nvcr.io/nvidia/l4t-jetpack@sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673", "tag": "nvcr.io/nvidia/l4t-jetpack:r36.4.0", "size": 5605240077}],
+   "build": [
+    {"image": "meetbox-llama:v1.2.0", "dir": "llm", "sec": 1600},
+    {"image": "meetbox-face:v2", "dir": "face", "sec": 40},
+    {"image": "meetbox-app:latest", "dir": ".", "target": "app", "sec": 60}
+   ],
+   "licence": [{"name": "NVIDIA JetPack", "url": "https://docs.nvidia.com/jetson/jetpack/eula/index.html"}],
+   "disk": 40, "minutes": [45, 120]
+  },
+  "code": [["meetbox-app:latest", "/srv/app", "app"], ["meetbox-app:latest", "/srv/static", "static"]],
+  "measured": {"setup": 0.02},
+  "files": [
+   "models/gemma/gemma-4-E4B-it-Q4_0.gguf",
+   "models/gpu/Qwen3-ASR-0.6B-Q8_0.gguf",
+   "models/gpu/mmproj-Qwen3-ASR-0.6B-BF16.gguf",
+   "models/silero_vad.onnx"
+  ],
+  "images": [
+   "meetbox-llama:v1.2.0",
+   "meetbox-face:v2",
+   "meetbox-app:latest"
+  ],
+  "ask": [
+   {
+    "id": "open",
+    "label": "Who can open MeetBox",
+    "type": "choice",
+    "options": [
+     [
+      "box",
+      "Only this device, on its own screen"
+     ],
+     [
+      "all",
+      "Every device on the network. MeetBox has no password"
+     ]
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,111 @@
+{
+ "order": 1,
+ "name": "Edge AI NVS",
+ "line": "Edge AI Network Video Surveillance (NVS) system including object detection, tracking, loitering, VLM and more",
+ "about": "Edge AI Network Video Surveillance (NVS) system including object detection, tracking, loitering, VLM and more. It records the IP cameras of a site and sends alerts. All of it runs on the device.",
+ "features": [
+  "Records all day or on motion",
+  "Finds people and vehicles, with zones and rules",
+  "Loitering: tells when someone stays too long",
+  "VLM: describes an event in one sentence",
+  "Search by words, for example “red car”",
+  "Alerts in the app, by email or Telegram",
+  "Accounts for admin, manager and viewer"
+ ],
+ "color": "#17324a",
+ "icon": "icon.svg",
+ "port": 80,
+ "dir": "~/nvs",
+ "start": [
+  "scripts/nvs",
+  "start"
+ ],
+ "off": [
+  "scripts/nvs",
+  "off"
+ ],
+ "data": {"name": "Recordings", "env": "FRIGATE_STORAGE_PATH", "path": "/media/frigate/storage", "note": "When this disk is full, the oldest recordings make room for new ones."},
+ "containers": "^(frigate$|mosquitto$|nvs-)",
+ "health": "http://127.0.0.1/",
+ "off_note": "Recording stops.",
+ "licence": "AGPL-3.0",
+ "source": "https://github.com/ConanChang728/nvs",
+ "tested": [
+  "E5-N (EEP-150N), Jetson Orin NX 16 GB"
+ ],
+ "shots": [
+  {
+   "file": "live.jpg",
+   "text": "Live view: people are found and marked"
+  },
+  {
+   "file": "usage.jpg",
+   "text": "AI usage"
+  }
+ ],
+ "parts": [{"name": "Recorder", "url": "http://127.0.0.1:5000/api/version"}],
+ "needs": {
+  "box": "Jetson Orin NX, JetPack 6.2",
+  "memory": "13 GB",
+  "storage": "60 GB, and a second disk for video",
+  "also": "ONVIF cameras"
+ },
+ "limits": {"cam": true, 
+  "ram": 13,
+  "disk": 60,
+  "ports": [
+   80,
+   5000,
+   8554,
+   8555,
+   8971,
+   1883,
+   5056,
+   5057
+  ],
+  "net": "NVS works without it. Only alerts by email or Telegram need it",
+  "video": true
+ },
+ "install": {
+  "code": [["nvs-setup:0.3.0", "/app", "setup"], ["nvs-detector:0.1.0", "/opt/nvs", "detector"], ["nvs-clip:0.1.0", "/opt/nvs-clip", "clip"], ["nvs-vlm:0.1.0", "/opt/nvs-vlm", "vlm"]],
+  "measured": {"unpack": 26500000000, "setup": 0.2},
+  "files": [
+   "models/yolo26s_e2e_dyn.onnx",
+   "models/yolo26m_e2e_dyn.onnx",
+   "models/clip_b32_image.onnx",
+   "models/clip_b32_text.onnx",
+   "models/vlm/Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+   "models/vlm/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
+  ],
+  "images": [
+   "ghcr.io/blakeblackshear/frigate:0.17.2-tensorrt-jp6",
+   "nvs-detector:0.1.0",
+   "nvs-clip:0.1.0",
+   "nvs-vlm:0.1.0",
+   "nvs-setup:0.3.0",
+   "eclipse-mosquitto:2.0.22"
+  ],
+  "ask": [
+   {
+    "id": "admin",
+    "label": "Name of the NVS admin",
+    "value": "admin",
+    "match": "[a-z0-9_.-]{2,32}",
+    "hint": "2 to 32 small letters, digits, . _ -"
+   },
+   {
+    "id": "password",
+    "label": "Password of the admin",
+    "type": "password",
+    "match": ".{8,200}",
+    "hint": "At least 8 characters"
+   },
+   {
+    "id": "video",
+    "label": "Where the video is kept",
+    "type": "disk"
+   }
+  ],
+  "after": "You can add cameras now. The AI needs 20 to 40 minutes to get ready the first time."
+ }
+}

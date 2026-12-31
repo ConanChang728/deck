@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+"""Makes the folder that is copied to a new box: the deck, and each app with its software and AI models.
+  scripts/make-package [FOLDER]        default ~/deck-package. Again = only what is new is written
+  scripts/make-package --customer      ~/deck-package-customer: without names, addresses, recordings and the pages for the owner.
+                                       Needs data/customer/ (not in git): make_clean.py makes the copies, private-words says what must not be left
+  scripts/make-package FOLDER nvs=0123abc   that commit of NVS, not the last one. It stops when the images of an app are not made from the same commit
+It only reads: one commit of each app, its Docker images and its models. No settings, logins, video or meetings go in."""
+import hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, time
+ROOT = pathlib.Path(__file__).resolve().parent.parent; CUST = "--customer" in sys.argv; ARGS = [a for a in sys.argv[1:] if a != "--customer" and "=" not in a]; WANT = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a); OUT = pathlib.Path(ARGS[0] if ARGS else "~/deck-package-customer" if CUST else "~/deck-package").expanduser(); BIG = 4 * 2**30 - 1  # a file on a USB stick (FAT32) must be smaller than 4 GiB
+
+
+def put(f, size=None):
+    """Copies a stream into blobs/, named by its own checksum. (name, size)"""
+    b = OUT / "blobs"; h = hashlib.sha256(); n = 0; t = tempfile.NamedTemporaryFile(dir=b, prefix="part-", delete=False)
+    with t:
+        while c := f.read(1 << 20): h.update(c); n += len(c); t.write(c)
+    os.chmod(t.name, 0o644); os.replace(t.name, b / h.hexdigest()); return h.hexdigest(), n
+
+
+def parts(path):
+    """A file as one or more blobs, each small enough for a USB stick."""
+    class Cut:
+        def __init__(s, f, n): s.f, s.n = f, n
+        def read(s, k): c = s.f.read(min(k, s.n)); s.n -= len(c); return c
+    out = []
+    with open(path, "rb") as f:
+        left = path.stat().st_size
+        while left: k = min(left, 2 * 10**9); d, n = put(Cut(f, k)); assert n == k; out.append([d, n]); left -= k
+    return out
+
+
+def images(names):
+    """The images as docker saves them. Layers that several images share are kept once."""
+    index, old, blobs = [], [], {}
+    for n in names:
+        print("  image", n, flush=True); p = subprocess.Popen(["docker", "save", n], stdout=subprocess.PIPE); have = set(os.listdir(OUT / "blobs"))
+        with tarfile.open(fileobj=p.stdout, mode="r|") as t:
+            for m in t:
+                if not m.isfile(): continue
+                f = t.extractfile(m)
+                if m.name.startswith("blobs/sha256/"):
+                    d = m.name.split("/")[-1]; assert m.size < BIG, f"{n}: a layer is too large for a USB stick"; blobs[d] = m.size
+                    if d not in have: assert put(f)[0] == d
+                elif m.name == "index.json": index += json.load(f)["manifests"]
+                elif m.name == "manifest.json": old += json.load(f)
+        assert p.wait() == 0, n
+    return {"index": index, "manifest": old, "blobs": sorted(blobs.items())}
+
+
+def same(old, new):
+    """What an earlier run wrote, when nothing changed since and all of it is still there."""
+    return old if old and old.get("from") == new and all((OUT / "blobs" / d).is_file() and (OUT / "blobs" / d).stat().st_size == n for d, n in old["blobs"]) else None
+
+
+def stamp(names): return subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", *names], capture_output=True, text=True, check=True).stdout.split()
+
+
+# Not for a customer: notes for the makers, tests, tools of the owner, cards of apps that nobody else can get
+LEAVE = {"deck": ["CLAUDE.md", "docs", "tests", "shared/shared.json", "scripts/make-package", "scripts/package", "apps/vlm", "apps/nanosam"], "nvs": ["CLAUDE.md", "docs/PLAN.md", "docs/ROADMAP.md", "docs/TESTPLAN.md", "docs/WIFI_REPORT.md", "docs/reports", "measurements/P0.md", "measurements/smoke-test-last.json"], "meetbox": ["CLAUDE.md", "demo", "tests"]}
+
+
+def clean():
+    """The copies for a customer. It stops when a private word is still in one of them."""
+    d = ROOT / "data/customer"
+    if not (d / "make_clean.py").is_file() or not (d / "private-words").is_file(): sys.exit("data/customer/ with make_clean.py and private-words is missing")
+    subprocess.run([sys.executable, d / "make_clean.py", "Conan Chang", "ConanChang728"], check=True)
+    for app, names in LEAVE.items():
+        for n in names: p = d / "clean" / app / n; shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
+    f = d / "clean/deck/deck.json"; f.write_text(json.dumps(json.loads(f.read_text()) | {"projects": False}) + "\n")
+    bad = re.compile("|".join(l for l in (d / "private-words").read_text().splitlines() if l and l[0] != "#"), re.I); found = []
+    for f in sorted(p for p in (d / "clean").rglob("*") if p.is_file()):
+        for i, l in enumerate(f.read_bytes().decode("utf-8", "ignore").splitlines(), 1):
+            if m := bad.search(l): found.append(f"  {f.relative_to(d / 'clean')}:{i}: {m[0]}")
+    if found: sys.exit("Private words are left:\n" + "\n".join(found[:40]))
+    return d / "clean"
+
+
+def one_version(src, commit, pairs):
+    """The programs inside the images must be the files of this commit: else the pages are of another version than the rest (12-30)."""
+    bad = []
+    for image, inside, folder in pairs:
+        t = tarfile.open(fileobj=io.BytesIO(subprocess.run(["git", "-C", str(src), "archive", "--format=tar", f"{commit}:{folder}"], capture_output=True, check=True).stdout)); git = {m.name: t.extractfile(m).read() for m in t if m.isfile()}
+        c = subprocess.run(["docker", "create", "--pull=never", "--network", "none", image, "true"], capture_output=True, text=True, check=True).stdout.strip()
+        try: t = tarfile.open(fileobj=io.BytesIO(subprocess.run(["docker", "cp", f"{c}:{inside}/.", "-"], capture_output=True, check=True).stdout))
+        finally: subprocess.run(["docker", "rm", c], capture_output=True)
+        img = {os.path.normpath(m.name): t.extractfile(m).read() for m in t if m.isfile() and "__pycache__" not in m.name and not m.name.endswith(".so")}
+        bad += [f"  {image}: {n}" for n in sorted(img) if git.get(n) != img[n]] + [f"  {image}: {n} is not in it" for n in sorted(git) if n not in img and (n.startswith("static/") or n.endswith(".py") and "/" not in n)]
+    if bad: sys.exit(f"The images of {src.name} are not made from {commit[:7]}. Build them from it first. Different:\n" + "\n".join(bad[:30]))
+
+
+def code(src, commit="HEAD"):
+    if CUST:
+        b, root = io.BytesIO(), ROOT / "data/customer/clean" / src.name
+        def plain(i): i.uid = i.gid = 0; i.uname = i.gname = ""; return i
+        with tarfile.open(fileobj=b, mode="w") as t:
+            for f in sorted(root.iterdir()): t.add(f, f.name, filter=plain)
+        b.seek(0); return put(b)
+    t = subprocess.run(["git", "-C", str(src), "archive", "--format=tar", commit], capture_output=True, check=True).stdout; return put(io.BytesIO(t))
+
+
+def main():
+    if CUST: clean(); print("Note: the images are as they were built. Build them from data/customer/clean before a customer gets this: notes inside meetbox-app and nvs-detector still hold names")
+    (OUT / "blobs").mkdir(parents=True, exist_ok=True); (OUT / "apps").mkdir(exist_ok=True); used = set(); t0 = time.time()
+    for d in sorted((ROOT / "apps").glob("*/app.json")):
+        j = json.loads(d.read_text()); i = j.get("install")
+        if not i: continue
+        src = pathlib.Path(j["dir"]).expanduser(); at = subprocess.run(["git", "-C", str(src), "rev-parse", "--verify", WANT.get(d.parent.name, "HEAD") + "^{commit}"], capture_output=True, text=True, check=True).stdout.strip(); v = subprocess.run(["git", "-C", str(src), "log", "-1", "--format=%h, %cd", "--date=short", at], capture_output=True, text=True).stdout.strip(); print(j["name"], v, flush=True)
+        was = json.loads(p.read_text()) if (p := OUT / "apps" / (d.parent.name + ".json")).is_file() else {}; st = [[f, (src / f).stat().st_size, int((src / f).stat().st_mtime)] for f in i["files"]]; ids = stamp(i["images"])
+        if not CUST: one_version(src, at, i.get("code", []))
+        got = same({"from": was.get("files_from"), "blobs": [x for f in was.get("files", []) for x in f[1]], "files": was.get("files")}, st); img = same(was.get("images"), ids)
+        r = {"version": v, "code": code(src, at), "files_from": st, "files": got["files"] if got else [[f, parts(src / f)] for f in i["files"]], "images": img or images(i["images"]) | {"from": ids}, **i.get("measured", {})}
+        if stamp(i["images"]) != ids: sys.exit(f"An image of {j['name']} was built again while it was packed. Run this again")
+        (OUT / "apps" / (d.parent.name + ".json")).unlink(missing_ok=True); (OUT / "apps" / (d.parent.name + ".json")).write_text(json.dumps(r)); used |= {r["code"][0], *(x[0] for f in r["files"] for x in f[1]), *(x[0] for x in r["images"]["blobs"])}
+    r = {"images": images(["alpine:latest"])}; (OUT / "apps/deck.json").write_text(json.dumps(r)); used |= {x[0] for x in r["images"]["blobs"]}
+    for f in (OUT / "blobs").iterdir():
+        if f.name not in used: f.unlink()   # of an earlier version, or a part of a run that was stopped
+    d, n = code(ROOT); shutil.move(OUT / "blobs" / d, OUT / "deck.tar") if d not in used else None
+    for f in ("install.sh", "README.txt"): shutil.copyfile(ROOT / "scripts/package" / f, OUT / f)
+    print(f"{OUT}: {sum(f.stat().st_size for f in OUT.rglob('*') if f.is_file()) / 1e9:.1f} GB, largest file {max(f.stat().st_size for f in OUT.rglob('*') if f.is_file()) / 1e9:.1f} GB, {time.time() - t0:.0f} s")
+
+
+main()

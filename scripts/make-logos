@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+"""Draws the logos of the apps: the cube, and the name over a small part of its bottom corner, the names in one blue, all with the same size and place. The letters are shapes, so they look the same everywhere.
+  scripts/make-logos        writes shared/logos/{deck,nvs,meetbox}.svg in dark blue for light pages, the same with -dark in a lighter blue for dark pages (dark blue can't be read there), and static/logo.svg (= deck-dark: the Deck has a dark bar). Needs fontTools and the font Liberation Sans Bold"""
+import pathlib
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.ttLib import TTFont
+ROOT = pathlib.Path(__file__).resolve().parent.parent; F = TTFont("/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf")
+CUBE = "M60 4l48 24v48l-48 24-48-24V28zL36 40 12 28M60 4l24 36 24-12M36 40h48L108 76 60 68 12 76 36 40 60 68 84 40M60 68v32"
+SIZE, BASE = 31, 118   # letters: size, and the line they stand on. The picture is 128 x 128
+ALL, GAP = .9, 5.5      # size of cube and name together, round the middle; width of the clear edge round the letters, cut out of the cube
+
+
+def words(t):
+    g, c, k = F.getGlyphSet(), F.getBestCmap(), SIZE / F["head"].unitsPerEm; n = [c[ord(x)] for x in t]; at = [sum(F["hmtx"][m][0] for m in n[:i]) for i in range(len(n))]
+    b = BoundsPen(g)
+    for m, x in zip(n, at): g[m].draw(TransformPen(b, (1, 0, 0, 1, x, 0)))
+    left = 64 - (b.bounds[0] + b.bounds[2]) / 2 * k; p = SVGPathPen(g, ntos=lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
+    for m, x in zip(n, at): g[m].draw(TransformPen(p, (k, 0, 0, -k, left + x * k, BASE)))
+    return p.getCommands(), (b.bounds[2] - b.bounds[0]) * k
+
+
+for name, t, color in [(n + e, t, c) for n, t in (("deck", "Deck"), ("nvs", "AI NVS"), ("meetbox", "MeetBox")) for e, c in (("", "#1E3A8A"), ("-dark", "#6C9BFF"))]:
+    d, w = words(t); assert w * ALL <= 126, (t, w); o = round(64 * (1 - ALL), 2)
+    s = (f'<svg role="img" aria-label="{t}" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg"><mask id="logogap" maskUnits="userSpaceOnUse" x="0" y="0" width="128" height="128"><path fill="#fff" d="M0 0h128v128H0z"/>'
+         f'<path d="{d}" stroke="#000" stroke-width="{GAP}" stroke-linejoin="round"/></mask><g transform="translate({o} {o}) scale({ALL})"><g mask="url(#logogap)"><path transform="translate(.4 -1.2) scale(1.06)" fill="none" stroke="#E8650A" stroke-width="5.5" stroke-linejoin="round" d="{CUBE}"/></g><path fill="{color}" d="{d}"/></g></svg>\n')
+    (ROOT / "shared/logos").mkdir(exist_ok=True); (ROOT / f"shared/logos/{name}.svg").write_text(s); print(name, round(w * ALL, 1), len(s))
+    if name == "deck-dark": (ROOT / "static/logo.svg").write_text(s)

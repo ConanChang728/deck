@@ -1,0 +1,55 @@
+#!/bin/bash
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+# Gets a Jetson ready for the apps: Docker, its link to the graphics chip, and the NVIDIA parts that the apps use.
+#   sudo ~/deck/scripts/setup-device     Safe to run again: what is there is left as it is. The install commands in the Deck use it
+#   sudo setup-device build              also what is needed to build an app here (git, Docker's builder)
+#   setup-device missing [build]                only names what is missing (no password)
+# How far it is stands in /run/deck-setup, line by line; the Deck shows it.
+need() {
+  command -v docker >/dev/null || echo docker.io
+  docker compose version >/dev/null 2>&1 || { dpkg -s docker-ce >/dev/null 2>&1 && echo docker-compose-plugin || echo docker-compose-v2; }
+  command -v nvidia-ctk >/dev/null || echo nvidia-container-toolkit   # not nvidia-container: that one takes Docker away and installs another one in the background
+  for p in nvidia-l4t-gstreamer nvidia-l4t-cuda alsa-utils; do dpkg -s $p >/dev/null 2>&1 || echo $p; done
+  [ "$1" = build ] || return 0
+  command -v git >/dev/null || echo git
+  docker buildx version >/dev/null 2>&1 || { dpkg -s docker-ce >/dev/null 2>&1 && echo docker-buildx-plugin || echo docker-buildx; }
+}
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+if [ "$1" = missing ]; then need "$2"; exit; fi
+[ "$(id -u)" = 0 ] || exec sudo bash "$(readlink -f "$0")" "$@"
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive; P=/run/deck-setup; LOG=/var/log/deck-setup.log
+rm -f $P; : > $P; chmod 644 $P
+tell() { echo "@ $1 $2" >> $P; [ "$1" = "$LAST" ] || echo "  $2"; LAST=$1; }
+die() { echo "STOPPED $*" >> $P; echo; echo "STOPPED: $*"; exit 1; }
+U="${SUDO_USER:-}"; [ -n "$U" ] || U="$(getent passwd "${PKEXEC_UID:-0}" | cut -d: -f1)"; { [ -n "$U" ] && [ "$U" != root ]; } || die "Run it as the normal user of the device"
+grep -q '^# R36' /etc/nv_tegra_release 2>/dev/null || die "This device needs JetPack 6.2"
+
+N="$(need "$1")"
+if [ -n "$N" ]; then
+  tell 1 "Looking for the parts online"
+  # Some makers switch NVIDIA's source off, so that an update cannot change their system parts. It stays off: ours is there only for this moment (the owner's new box, 12-31)
+  L=/etc/apt/sources.list.d/deck-nvidia.list
+  if ! grep -rqsE '^deb .*repo.download.nvidia.com/jetson/common' /etc/apt/sources.list /etc/apt/sources.list.d; then
+    trap 'rm -f /etc/apt/sources.list.d/deck-nvidia.list' EXIT
+    V="r36.$(sed -nE 's/^# R36 .*REVISION: ([0-9]+).*/\1/p' /etc/nv_tegra_release)"; for s in common t234; do echo "deb https://repo.download.nvidia.com/jetson/$s $V main"; done > $L
+    K=/etc/apt/trusted.gpg.d/jetson-ota-public.asc; [ -e $K ] || wget -q -O $K https://repo.download.nvidia.com/jetson/jetson-ota-public.asc || { rm -f $K; die "NVIDIA's key could not be loaded. Is the device on the internet?"; }
+  fi
+  apt-get -o DPkg::Lock::Timeout=300 update -q > $LOG 2>&1 || die "The parts could not be looked up. Is the device on the internet? $(grep -m1 ^E: $LOG | cut -c1-200)"
+  # NVIDIA's system parts in the version that this device has, never a newer one beside it
+  C="$(dpkg-query -W -f='${Version}' nvidia-l4t-core 2>/dev/null)"; [ -z "$C" ] || N="$(for p in $N; do case $p in nvidia-l4t-*) echo "$p=$C" ;; *) echo $p ;; esac; done)"
+  # apt says on line 3 how far it is: dlstatus = loading, pmstatus = putting in place
+  { apt-get -o DPkg::Lock::Timeout=300 -o APT::Status-Fd=3 install -y -q $N 3>&1 >> $LOG 2>&1; echo "exit:$?"; } | while IFS=: read -r k a pct x; do
+    case "$k" in dlstatus) t="Loading Docker and the NVIDIA parts"; n=$((5 + ${pct%%.*} * 45 / 100)) ;; pmstatus) t="Installing Docker and the NVIDIA parts"; n=$((50 + ${pct%%.*} * 45 / 100)) ;; exit) [ "$a" = 0 ] || exit 1; continue ;; *) continue ;; esac
+    [ "$n" = "$O" ] || { O=$n; echo "@ $n $t" >> $P; }
+  done || die "These could not be installed: $(echo $N). $(grep -m1 ^E: $LOG | cut -c1-200)"
+  [ ! -e $L ] || { rm -f $L; trap - EXIT; }
+fi
+tell 96 "Connecting Docker with the graphics chip"
+systemctl enable -q --now docker 2>> $LOG || die "Docker does not start. Restart the device and try again"
+if [ "$(docker info --format '{{.DefaultRuntime}}' 2>/dev/null)" != nvidia ]; then
+  [ -z "$(docker ps -q)" ] || die "Docker must restart once, but something is running in it. Quit that, then try again"
+  nvidia-ctk runtime configure --runtime=docker --set-as-default >> $LOG 2>&1 && systemctl restart docker || die "Docker could not be connected with the graphics chip"
+fi
+[ "$(docker info --format '{{.DefaultRuntime}}')" = nvidia ] || die "Docker does not use the graphics chip"
+getent group docker | cut -d: -f4 | tr , '\n' | grep -qx "$U" || usermod -aG docker "$U" || die "$U could not get the right to use Docker"
+tell 100 "Ready"; echo "DONE" >> $P

@@ -1,0 +1,131 @@
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+"""The load of the device over time, and its settings, for the page Device. Python only, nothing to install.
+Read every second. The last hour is kept in memory (one point for 10 seconds), one average a minute on disk for 7 days."""
+import bisect, contextlib, glob, json, os, pathlib, re, shutil, socket, sqlite3, subprocess, threading, time
+from check import out
+from shared.box import read
+KEEP, KEYS = 7 * 86400, ("cpu", "gpu", "mem", "temp")
+LAN = {"enP7p1s0": "LAN 1", "enP8p1s0": "LAN 2"}  # as printed beside the sockets of the E5-N, same names as in NVS
+
+
+def mean(v): v = [x for x in v if x is not None]; return round(sum(v) / len(v), 1) if v else None
+
+
+class Usage:
+    def __init__(self, folder, sensors, step=1.0, fine=10, minute=60):
+        self.f, self.s, self.step, self.every, self.minute = pathlib.Path(folder) / "usage.db", sensors, step, fine, minute; self.rows, self.fine, self.lock = [], [], threading.Lock()
+        with self.db() as d: d.execute("CREATE TABLE IF NOT EXISTS usage(ts INTEGER PRIMARY KEY, cpu REAL, gpu REAL, mem REAL, temp REAL)")
+
+    @contextlib.contextmanager
+    def db(self):
+        d = sqlite3.connect(self.f, timeout=10)
+        try:
+            with d: yield d
+        finally: d.close()
+
+    def run(self):
+        ten = last = time.time()
+        while True:
+            time.sleep(self.step); t = time.time()
+            try:
+                r = self.s.load(); r["ts"] = t
+                with self.lock: self.rows = self.rows[-150:] + [r]
+                if not 0 <= t - ten < self.every: p = {"ts": round(t)} | self.sum(self.every); ten = t; self.fine = self.fine[-359:] + [p]
+                if not 0 <= t - last < self.minute:
+                    last = t; m = self.sum(self.minute)
+                    with self.db() as d: d.execute("INSERT OR REPLACE INTO usage VALUES(?,?,?,?,?)", (round(t), *(m[k] for k in KEYS))); d.execute("DELETE FROM usage WHERE ts<?", (t - KEEP,))
+            except Exception as e: print("usage:", type(e).__name__, e, flush=True)  # figures only: never stop the deck
+
+    def sum(self, sec, keys=KEYS):
+        t = time.time() - sec
+        with self.lock: r = [x for x in self.rows if x["ts"] > t]
+        return {k: mean(x[k] for x in r) for k in keys}
+
+    def now(self): return self.sum(5, ("cpu", "gpu", "power"))
+
+    def report(self, hours=24, ma=0):
+        """About 360 points. gpu_ma: average of the GPU over the ma hours before each point."""
+        now = time.time(); t0 = now - hours * 3600
+        with self.db() as d: old = d.execute("SELECT ts,cpu,gpu,mem,temp FROM usage WHERE ts>? AND ts<=? ORDER BY ts", (t0 - ma * 3600, now)).fetchall()
+        fine = [(p["ts"], *(p[k] for k in KEYS)) for p in self.fine if t0 < p["ts"] <= now] if hours <= 1 else []; cut = fine[0][0] if fine else now + 1
+        rows = [r for r in old if t0 < r[0] < cut] + fine; w = hours * 3600 / 360 if len(rows) > 400 else .5; groups = {}
+        for r in rows: groups.setdefault(int((r[0] - t0) / w), []).append(r)
+        s = [{"ts": g[-1][0]} | {k: mean(r[i] for r in g) for i, k in enumerate(KEYS, 1)} for _, g in sorted(groups.items())]
+        if ma:
+            v = [(r[0], r[2]) for r in old if r[2] is not None]; ts = [x[0] for x in v]; add = [0]
+            for x in v: add.append(add[-1] + x[1])
+            for p in s: a, b = bisect.bisect_right(ts, p["ts"] - ma * 3600), bisect.bisect_right(ts, p["ts"]); p["gpu_ma"] = round((add[b] - add[a]) / (b - a), 1) if b > a else None
+        return {"hours": hours, "ma": ma, "series": s}
+
+
+def ports():
+    """The sockets and the Wi-Fi of the device, with their addresses."""
+    try: ip = {x["ifname"]: next((a["local"] for a in x["addr_info"]), "") for x in json.loads(out("ip", "-j", "-4", "addr", "show", "scope", "global") or "[]")}
+    except (ValueError, KeyError): ip = {}
+    l = []
+    for d in sorted(glob.glob("/sys/class/net/[ew]*")):
+        n = os.path.basename(d); w = os.path.isdir(d + "/wireless")
+        if not os.path.exists(d + "/device"): continue
+        up = read(d + "/operstate") == "up"; r = {"name": "Wi-Fi" if w else LAN.get(n, n), "up": up, "ip": ip.get(n, ""), "text": ""}
+        if w and up: m = re.search(r"^yes:(.*):(\d+)$", out("nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi", "list", "ifname", n, "--rescan", "no"), re.M); r["text"] = re.sub(r"\\(.)", r"\1", m[1]) + f", signal {m[2]} %" if m else ""
+        elif up and (s := read(d + "/speed") or "").isdigit(): r["text"] = f"{int(s) // 1000} Gbit/s" if int(s) >= 1000 else f"{s} Mbit/s"
+        l.append(r)
+    return l + ([{"name": "Tailscale", "up": True, "ip": ip["tailscale0"], "text": ""}] if ip.get("tailscale0") else [])
+
+
+_seen, _lock = [0.0, None], threading.Lock()
+def settings():
+    """What is set on the device. Only read; asked again after 10 seconds."""
+    with _lock:
+        if _seen[1] and time.monotonic() - _seen[0] < 10: return _seen[1]
+        t = dict(l.split("=", 1) for l in out("timedatectl", "show").splitlines() if "=" in l); panic = int(read("/proc/sys/kernel/panic") or 0)
+        try: nosleep = os.readlink("/etc/systemd/system/suspend.target") == "/dev/null"
+        except OSError: nosleep = False
+        _seen[:] = time.monotonic(), {"name": socket.gethostname(), "since": round(time.time() - float((read("/proc/uptime") or "0").split()[0])), "power": next(iter(re.findall(r"Mode: *(\S+)", out("nvpmodel", "-q"))), ""),
+            "zone": t.get("Timezone") or read("/etc/timezone") or "", "ntp": t.get("NTP") == "yes", "synced": t.get("NTPSynchronized") == "yes", "recovery": panic if panic > 0 else 0, "nosleep": nosleep, "ports": ports()}
+        return _seen[1]
+
+
+class Disks:
+    """What fills each disk. Counting takes some seconds, so it is done beside the page and kept for 10 minutes."""
+    def __init__(self, parts): self.parts, self.seen, self.at, self.lock = parts, None, 0.0, threading.Lock()
+
+    def show(self):
+        if time.monotonic() - self.at > 600 or not self.at:
+            if self.lock.acquire(False): threading.Thread(target=self.count, daemon=True).start()
+        return self.seen or {"disks": None}
+
+    def count(self):
+        try: self.seen = {"disks": self.look(), "at": round(time.time())}
+        except Exception as e: print("disks:", type(e).__name__, e, flush=True)
+        finally: self.at = time.monotonic(); self.lock.release()
+
+    def look(self):
+        """parts(): (name, folders, note). One du for all: a file with two names counts once."""
+        P = [(n, [f for f in F if os.path.isdir(f)], note) for n, F, note in self.parts()]; F = [f for _, l, _ in P for f in l]; size = {}
+        if F:
+            r = subprocess.run(["nice", "-n", "19", "du", "-xs", "-B1", "--", *F], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)  # folders of root are left out, they land in "System and other"
+            for l in r.stdout.splitlines(): b, _, f = l.partition("\t"); size[f] = int(b)
+        disks = {os.stat("/").st_dev: ["System disk", "/"]}
+        for l in (read("/proc/mounts") or "").splitlines():
+            dev, at, kind = l.split()[:3]; at = at.replace("\\040", " ")
+            if dev.startswith("/dev/") and kind in ("ext4", "xfs", "btrfs") and not at.startswith(("/boot", "/snap", "/var/", "/etc/", "/usr/")):
+                with contextlib.suppress(OSError): disks.setdefault(os.stat(at).st_dev, [f"Disk at {at}", at])
+        try: d = {x["Type"]: x["Size"] for x in map(json.loads, out("docker", "system", "df", "--format", "{{json .}}", sec=60).splitlines())}
+        except (ValueError, KeyError): d = {}
+        l = []
+        for dev, (name, at) in disks.items():
+            u = shutil.disk_usage(at); rows, notes = [], []
+            for n, fs, note in P:
+                b = sum(size.get(f, 0) for f in fs if os.stat(f).st_dev == dev)
+                if b: rows.append([n, b]); notes += [note] if note else []
+            if at == "/": rows += [["Programs of the apps", number(d.get("Images"))], ["Left over from building apps", number(d.get("Build Cache"))]]
+            rows = sorted(([n, round(b / 1e9, 1)] for n, b in rows if b >= 5e7), key=lambda x: -x[1]); rest, kept = round(u.used / 1e9 - sum(b for _, b in rows), 1), round((u.total - u.used - u.free) / 1e9, 1)
+            rows += [r for r in (["System and other" if at == "/" else "Other", rest], ["Kept back by Linux", kept]) if r[1] >= .1]
+            l.append({"name": name, "total": round(u.total / 1e9), "free": round(u.free / 1e9), "rows": rows, "note": " ".join(notes) if at != "/" else ""})
+        return l
+
+
+def number(s):
+    """Docker writes 44.07GB."""
+    m = re.fullmatch(r"([\d.]+) ?([kMGT]?)B", s or ""); return float(m[1]) * {"": 1, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[m[2]] if m else 0
