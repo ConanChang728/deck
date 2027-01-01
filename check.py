@@ -97,7 +97,12 @@ def trouble(f):
     if f["disk_free"] < min(10, f["disk_total"] / 10): l.append(f"The system disk is almost full, {f['disk_free']} GB are free")
     if (f["mem"] or 0) >= 96: l.append(f"The memory is almost full, {round(f['mem'])} % are in use")
     if (f["temp"] or 0) >= 85: l.append(f"The device is too hot, {round(f['temp'])} °C")
+    for k, n, w, apps in f.get("peaks") or []:
+        l.append((f"The supply voltage was too low {times(n)} in the last 10 minutes. Check the power adapter and its cable" if k == 1 else f"The power limit was reached {times(n)} in the last 10 minutes" + (f", up to {round(w)} W" if w else "")) + (f", while {names(apps)} ran" if apps else "") + ". The chip slows down for each of these moments")
     return l
+
+
+def times(n): return "once" if n == 1 else f"{n:,} times"
 
 
 def look(ports=(), build=False):
@@ -179,6 +184,7 @@ def judge(name, lim, f, files, others=(), online=None, begun=False, script=None)
     if lim.get("net"): W(f["net"], "Internet", "Connected", f"Not connected. {lim['net']}")
     W(f["cores"] >= 6 and f["load"] < f["cores"], "Processor", f"{f['cores']} cores, " + ("not too busy" if f["load"] < f["cores"] else "very busy now"))
     W((f["temp"] or 0) < 85 and f["power"] not in ("7W", "10W", "15W"), "Power and heat", " and ".join(x for x in (f["power"] and f"{f['power']} mode", f["temp"] is not None and f"{f['temp']} °C") if x) or "Not known")
+    if f.get("peaks") is not None: n = sum(x[1] for x in f["peaks"]); W(not n, "Power limit", "Not reached in the last 24 hours", f"Reached {times(n)} in the last 24 hours. The chip slows down for these moments")
     W(f["lan"] > 0, "Network cable", f"Connected, {f['lan']} Mbit/s", "Not connected"); W(f["clock"], "Clock", "The time is right", "Not set by the internet yet")
     if lim.get("video"): W(len(f["disks"]) > 1, "Video disk", "Second disk found", "Only the system disk. Fine for a test, a second disk is better")
     if lim.get("cam"): n = f.get("cameras") or 0; W(n > 0, "ONVIF camera", f"{n} found", "None found on the network yet. You can add cameras later")

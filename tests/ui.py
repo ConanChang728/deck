@@ -120,6 +120,14 @@ async def _():
     ok(await p.js("[...document.querySelectorAll('.segs')].every(e=>[...e.children].reduce((s,x)=>s+x.offsetWidth,0)<=e.offsetWidth+1)"), "the bar is longer than the disk"); (T / "docker.broken").touch(); await p.js("location.hash='apps'"); await p.until("document.querySelector('.alarm')"); await p.click(".alarm"); await p.until("document.querySelector('#ok').innerText.includes('Docker does not answer')"); ok("Problem found" in await p.text("#ok") and "All normal" not in await p.text("#ok")); await p.shot("problem")
     await p.size(390, 700); await asyncio.sleep(.4); ok(await p.js("document.documentElement.scrollWidth<=innerWidth&&document.querySelector('.alarm').offsetWidth>0"), "the alarm does not fit a phone"); await p.shot("phone-problem"); await p.size(1440, 900); (T / "docker.broken").unlink(); await p.until("document.querySelector('#ok').innerText.includes('All normal')&&!document.querySelector('.alarm')")
 
+@step("Device: new power peaks give an alarm and a row with the time and the app; without them, none")
+async def _():
+    import sqlite3
+    await p.js("location.hash='device'"); await p.until("document.querySelector('#peaks').innerText.includes('None so far')"); ok("50 in all" in await p.text("#peaks")); (T / "oc/oc3_event_cnt").write_text("62\n"); await p.until("document.querySelector('.alarm')&&document.querySelector('#ok').innerText.includes('The power limit was reached 12 times')"); await p.js("Dt=0"); await p.until("document.querySelectorAll('#peaks tr').length==2"); await p.js("document.querySelector('#peaks').scrollIntoView({block:'center'})"); await p.shot("peaks")
+    await p.size(390, 700); ok(await p.js("document.documentElement.scrollWidth<=innerWidth"), "the peaks do not fit a phone"); await p.shot("phone-peaks"); await p.size(1440, 900)
+    with sqlite3.connect(T / "data/usage.db", timeout=10) as d: d.execute("DELETE FROM peaks WHERE kind>0")
+    await p.until("document.querySelector('#ok').innerText.includes('All normal')"); await p.js("scrollTo(0,0)")
+
 @step("Projects: Check GitHub, shared features")
 async def _(): await p.click("nav [data-go=projects]"); await p.until("document.querySelectorAll('#sh tr').length>10"); await p.click("#git"); await p.until("document.querySelector('#job').innerText=='Checked'", 20); ok("Missing" in await p.text("#sh")); await p.shot("projects")
 

@@ -132,7 +132,7 @@ class Deck:
         last, since, asked, linked = [], {}, -1e9, True
         while True:
             try:
-                j = self.job; busy = j and not j["done"]; run = [a for a in self.order if not a.j.get("online") and self.up(a) and not (busy and j["now"] == a.id)]; m = self.usage.sum(60, ("mem", "temp")); t = time.monotonic(); since = {a.id: since.get(a.id, t) for a in run}; old = [a for a in run if t - since[a.id] >= WAIT]  # the first minutes belong to starting
+                j = self.job; busy = j and not j["done"]; run = [a for a in self.order if not a.j.get("online") and self.up(a) and not (busy and j["now"] == a.id)]; self.usage.peaks.apps = [a.j["name"] for a in run]; m = self.usage.sum(60, ("mem", "temp")) | {"peaks": self.usage.peaks.recent(600)}; t = time.monotonic(); since = {a.id: since.get(a.id, t) for a in run}; old = [a for a in run if t - since[a.id] >= WAIT]  # the first minutes belong to starting
                 if self.docker and t - asked > float(E("DECK_LINK", 60)): asked = t; r = subprocess.run(["docker", "info", "--format", "{{json .Runtimes}}"], capture_output=True, text=True, timeout=15); linked = r.returncode != 0 or "nvidia" in r.stdout
                 now = check.trouble({"docker": self.docker, "unlinked": [] if linked or not self.docker else [a.j["name"] for a in self.order if a.names and a.installed], "bad": [(a.j["name"], b) for a in old if self.ready(a) and (b := self.bad(a))] + [(a.j["name"], ["its page"]) for a in old if not self.ready(a)], "no_mic": [a.j["name"] for a in run if a.j.get("limits", {}).get("mic")] if not check.mic() else [],
                                      "lost": check.lost(), **{k: v for k, v in self.sensors.read().items() if k.startswith("disk_")}, **m})
@@ -201,10 +201,10 @@ class Deck:
         if not a or not (a.j.get("install") or a.j.get("scripts")): return 404, {"error": "This app cannot be installed from here"}
         if a.installed: return 409, {"error": f"{a.j['name']} is already installed"}
         if not (ONE and a.j.get("install")):
-            s = a.j.get("scripts") or {}; lim = a.j["limits"]; r = check.judge(a.j["name"], lim, check.look(lim.get("ports", []), bool(s.get("docker"))), 0, [o.j["name"] for o in self.order if o is not a and o.installed and self.up(o)], script=s)
+            s = a.j.get("scripts") or {}; lim = a.j["limits"]; r = check.judge(a.j["name"], lim, check.look(lim.get("ports", []), bool(s.get("docker"))) | {"peaks": self.usage.peaks.recent(86400)}, 0, [o.j["name"] for o in self.order if o is not a and o.installed and self.up(o)], script=s)
             if a.part.is_dir(): r["more"].append(["warn", "Old files", f"An install that was broken off left the folder {a.part}. Nothing uses it, you can delete it"])
             return 200, r | {"setup": False, "ask": [], "scripts": True}
-        lim = a.j["limits"]; gb = self.files.size(i) / 1e9; net = None if gb else a.j["install"].get("online"); f = check.look(lim.get("ports", []), bool(net)); r = check.judge(a.j["name"], lim, f, gb, [o.j["name"] for o in self.order if o is not a and o.installed and self.up(o)], net, a.part.is_dir())
+        lim = a.j["limits"]; gb = self.files.size(i) / 1e9; net = None if gb else a.j["install"].get("online"); f = check.look(lim.get("ports", []), bool(net)) | {"peaks": self.usage.peaks.recent(86400)}; r = check.judge(a.j["name"], lim, f, gb, [o.j["name"] for o in self.order if o is not a and o.installed and self.up(o)], net, a.part.is_dir())
         r["setup"] = any(x[0] == "do" for x in r["must"]); r["ask"] = [q | ({"options": f["disks"]} if q.get("type") == "disk" else {}) for q in a.j["install"].get("ask", [])]
         if net and net.get("licence"): r["ask"].append({"id": "licence", "type": "accept", "label": "I accept these licences", "links": net["licence"], "match": "yes", "hint": "needed to load these parts"})
         return 200, r
@@ -354,7 +354,7 @@ class Page(BaseHTTPRequestHandler):
         if p == "/api/state": return self.send(200, deck.show())
         if p == "/api/summary": return self.send(200, deck.summary())
         if p == "/api/disks": return self.send(200, deck.disks.show())
-        if p == "/api/device": return self.send(200, device.settings())
+        if p == "/api/device": return self.send(200, device.settings() | {"peaks": deck.usage.peaks.report()})
         if p == "/api/usage":
             q = urllib.parse.parse_qs(self.path.partition("?")[2]); n = lambda k, d, ok: int(v) if (v := q.get(k, [d])[0]) in ok else None; h, ma = n("hours", "24", ("1", "24", "168")), n("ma", "0", ("0", "1", "2", "3", "6", "12", "24"))
             return self.send(400, {"error": "Not understood"}) if None in (h, ma) else self.send(200, deck.usage.report(h, ma))

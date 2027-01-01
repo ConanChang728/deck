@@ -103,10 +103,16 @@ class T(unittest.TestCase):
         (self.t / "docker.broken").touch(); d = ["Docker does not answer, so no app can start"]; self.assertEqual(w(d), d); (self.t / "docker.broken").unlink(); self.assertEqual(w([]), [])
         self.post("/api/apps/one/start"); self.done(); self.assertEqual(w([]), []); (self.t / "web/one").unlink(); b = ["One: its page does not work"]; self.assertEqual(w(b), b)
 
+    def test_peaks(self):
+        """The power limit (the owner, 2027-01-02): the 50 from before the deck are no alarm, new ones are, with the app that ran."""
+        p = lambda: self.get("/api/device")["peaks"]; w = lambda: self.get("/api/state")["trouble"] or []; time.sleep(1.5); self.assertEqual((p()["rows"], p()["total"], w()), ([], 50, [])); self.post("/api/apps/one/start"); self.done(); time.sleep(1); (self.t / "oc/oc3_event_cnt").write_text("53\n")
+        self.assertTrue(any(w() or time.sleep(.1) for _ in range(60))); self.assertRegex(w()[0], r"^The power limit was reached 3 times in the last 10 minutes.*, while One ran\. The chip"); r = p()["rows"]; self.assertEqual([(x["kind"], x["n"], x["apps"]) for x in r], [(3, 3, "One")])
+        (self.t / "oc/oc3_event_cnt").write_text("0\n"); time.sleep(1); self.assertEqual(len(p()["rows"]), 1); self.assertIn(["warn", "Power limit", "Reached 3 times in the last 24 hours. The chip slows down for these moments"], self.get("/api/check/new")["more"])
+
     def test_trouble_words(self):
         sys.path.insert(0, str(ROOT)); import check
         ok = {"docker": True, "bad": [], "no_mic": [], "lost": [], "disk_free": 50, "disk_total": 249, "mem": 88, "temp": 64}; t = lambda **k: check.trouble(ok | k); self.assertEqual(t(), []); self.assertEqual(t(mem=None, temp=None), [])
-        for k, v, s in (("bad", [("NVS", ["Recorder", "Search"])], "NVS: Recorder and Search do not work"), ("no_mic", ["MeetBox"], "MeetBox is running, but no microphone is connected"), ("lost", ["/media/x"], "The disk at /media/x is missing"), ("disk_free", 9, "The system disk is almost full, 9 GB are free"), ("mem", 97.2, "The memory is almost full, 97 % are in use"), ("temp", 86, "The device is too hot, 86 °C")): self.assertEqual(t(**{k: v}), [s])
+        for k, v, s in (("bad", [("NVS", ["Recorder", "Search"])], "NVS: Recorder and Search do not work"), ("no_mic", ["MeetBox"], "MeetBox is running, but no microphone is connected"), ("lost", ["/media/x"], "The disk at /media/x is missing"), ("disk_free", 9, "The system disk is almost full, 9 GB are free"), ("mem", 97.2, "The memory is almost full, 97 % are in use"), ("temp", 86, "The device is too hot, 86 °C"), ("peaks", [(1, 1, None, [])], "The supply voltage was too low once in the last 10 minutes. Check the power adapter and its cable. The chip slows down for each of these moments")): self.assertEqual(t(**{k: v}), [s])
 
     def test_new_device_without_docker(self):
         """The owner's second device, 12-31: only the Deck from GitHub. The words say why, and it is not a fault."""

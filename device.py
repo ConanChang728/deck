@@ -8,6 +8,36 @@ KEEP, KEYS = 7 * 86400, ("cpu", "gpu", "mem", "temp")
 LAN = {"enP7p1s0": "LAN 1", "enP8p1s0": "LAN 2"}  # as printed beside the sockets of the E5-N, same names as in NVS
 
 
+class Peaks:
+    """The chip counts each time the device needs more power than its limit; it slows down for that moment. It keeps no times, so the deck writes down when, how much and which app ran (the owner, 2027-01-02).
+    Kinds as NVIDIA numbers them: 1 the supply voltage is too low, 2 the average and 3 the momentary power is too high."""
+    def __init__(self, db):
+        d = os.environ.get("DECK_OC"); self.db, self.apps, self.old, self.watt = db, [], None, None; self.f = {k: f for k in (1, 2, 3) if (f := next(iter(glob.glob(f"{d or '/sys/class/hwmon/hwmon*'}/oc{k}_event_cnt")), ""))}
+        with db() as d:
+            d.execute("CREATE TABLE IF NOT EXISTS peaks(ts INTEGER, kind INTEGER, n INTEGER, watt REAL, apps TEXT, PRIMARY KEY(ts, kind))")
+            if not d.execute("SELECT 1 FROM peaks WHERE kind=0").fetchone(): d.execute("INSERT INTO peaks VALUES(?,0,0,NULL,'')", (round(time.time()),))  # kind 0: since when it is written down
+
+    def count(self): return {k: int(v) for k, f in self.f.items() if (v := read(f) or "").isdigit()}
+
+    def look(self, watt):
+        """Every second. watt: an average, so a very short peak was higher."""
+        new, old, t = self.count(), self.old, round(time.time()); w = max((x for x in (watt, self.watt) if x is not None), default=None); self.old, self.watt = new, watt
+        rows = [(t, k, n - old[k], w, ", ".join(self.apps)) for k, n in new.items() if k in old and n > old[k]] if old else []
+        if rows:
+            with self.db() as d: d.executemany("INSERT OR REPLACE INTO peaks VALUES(?,?,?,?,?)", rows); d.execute("DELETE FROM peaks WHERE kind>0 AND ts<?", (t - 30 * 86400,))
+
+    def recent(self, sec):
+        """[(kind, how many, highest watt, apps)], or None when this device does not count them."""
+        if not self.f: return None
+        with self.db() as d: return [(k, n, w, sorted({a for x in (s or "").split(", ") if (a := x)})) for k, n, w, s in d.execute("SELECT kind, SUM(n), MAX(watt), GROUP_CONCAT(apps, ', ') FROM peaks WHERE kind>0 AND ts>? GROUP BY kind ORDER BY kind", (time.time() - sec,))]
+
+    def report(self):
+        """One row for each hour, kind and apps, the newest first."""
+        if not self.f: return None
+        with self.db() as d: t = d.execute("SELECT ts FROM peaks WHERE kind=0").fetchone()[0]; l = d.execute("SELECT MIN(ts), MAX(ts), kind, SUM(n), MAX(watt), apps FROM peaks WHERE kind>0 GROUP BY ts/3600, kind, apps ORDER BY MAX(ts) DESC LIMIT 8").fetchall()
+        return {"since": max(t, round(time.time() - 30 * 86400)), "total": sum(self.count().values()), "rows": [dict(zip(("from", "to", "kind", "n", "watt", "apps"), r)) for r in l]}
+
+
 def mean(v): v = [x for x in v if x is not None]; return round(sum(v) / len(v), 1) if v else None
 
 
@@ -15,6 +45,7 @@ class Usage:
     def __init__(self, folder, sensors, step=1.0, fine=10, minute=60):
         self.f, self.s, self.step, self.every, self.minute = pathlib.Path(folder) / "usage.db", sensors, step, fine, minute; self.rows, self.fine, self.lock = [], [], threading.Lock()
         with self.db() as d: d.execute("CREATE TABLE IF NOT EXISTS usage(ts INTEGER PRIMARY KEY, cpu REAL, gpu REAL, mem REAL, temp REAL)")
+        self.peaks = Peaks(self.db)
 
     @contextlib.contextmanager
     def db(self):
@@ -28,7 +59,7 @@ class Usage:
         while True:
             time.sleep(self.step); t = time.time()
             try:
-                r = self.s.load(); r["ts"] = t
+                r = self.s.load(); r["ts"] = t; self.peaks.look(r["power"])
                 with self.lock: self.rows = self.rows[-150:] + [r]
                 if not 0 <= t - ten < self.every: p = {"ts": round(t)} | self.sum(self.every); ten = t; self.fine = self.fine[-359:] + [p]
                 if not 0 <= t - last < self.minute:
