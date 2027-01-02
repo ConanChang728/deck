@@ -18,7 +18,7 @@ def first(*patterns): return next((f for p in patterns for f in sorted(glob.glob
 
 
 def board():
-    dt = lambda n: (read("/proc/device-tree/" + n) or "").replace("\0", " ").strip()
+    dt = lambda n: (read(os.environ.get("DEVICE_TREE", "/proc/device-tree") + "/" + n) or "").replace("\0", " ").strip()
     rel = (read("/etc/nv_tegra_release") or "").split(","); l4t = rel[0].split()[1].lstrip("R") + "." + rel[1].split()[-1] if len(rel) > 1 else ""
     return {"board": dt("model") or "unknown board", "l4t": l4t}
 

@@ -24,6 +24,8 @@ class T(unittest.TestCase):
         try:
             with urllib.request.urlopen(r, timeout=20) as f: return f.status, f.read()
         except urllib.error.HTTPError as e: return e.code, e.read()
+    def raw(self, p):
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}{p}", timeout=20) as f: return f.status, {k.lower(): v for k, v in f.headers.items()}, f.read()
     def get(self, p): return json.loads(self.req(p)[1])
     def post(self, p, b=None): c, r = self.req(p, b or {}, x_deck="1"); return c, json.loads(r)
     def st(self): return {a["id"]: a["state"] for a in self.get("/api/state")["apps"]}
@@ -56,9 +58,9 @@ class T(unittest.TestCase):
         (self.t / "one/scripts/x").write_text(f"#!/bin/sh\ntouch {self.t}/run/one-app\n"); self.post("/api/apps/one/start"); j = self.done(); self.assertFalse(j["ok"]); self.assertIn("does not answer yet", j["text"])
 
     def test_lights(self):
-        L = self.t / "leds"; self.assertEqual(self.post("/api/light", {"which": "wifi", "on": False})[1], {"box": True, "wifi": False}); self.assertEqual((L / "wlan-led/link").read_text(), "0"); self.assertEqual(json.loads((self.t / "data/lights.json").read_text()), {"box": True, "wifi": False})
+        L = self.t / "leds"; self.assertEqual(self.post("/shared/device/light", {"which": "wifi", "on": False})[1], {"box": True, "wifi": False}); self.assertEqual((L / "wlan-led/link").read_text(), "0"); self.assertEqual(json.loads((self.t / "data/lights.json").read_text()), {"box": True, "wifi": False})
         s = self.t / "one/scripts/x"; s.write_text(s.read_text() + f"echo 1 > {L}/wlan-led/link\n"); self.post("/api/apps/one/start"); self.assertTrue(self.done()["ok"]); self.assertEqual(self.get("/api/state")["lights"]["wifi"], False)  # an app switched it on: it stays as chosen
-        self.assertEqual(self.post("/api/light", {"which": "wifi", "on": True})[1]["wifi"], True); (L / "sys-led/brightness").unlink(); self.assertEqual(self.post("/api/light", {"which": "box", "on": False})[0], 409); self.assertEqual(self.post("/api/light", {"which": "../x", "on": False})[0], 404)
+        self.assertEqual(self.post("/shared/device/light", {"which": "wifi", "on": True})[1]["wifi"], True); (L / "sys-led/brightness").unlink(); self.assertEqual(self.post("/shared/device/light", {"which": "box", "on": False})[0], 409); self.assertEqual(self.post("/shared/device/light", {"which": "../x", "on": False})[0], 400)
 
     def test_app_of_the_terminal(self):
         s = lambda: self.st()["term"]; self.assertIn("# Term", self.req("/readme/term")[1].decode()); self.assertEqual((self.req("/readme/one")[0], self.req("/readme/nothing")[0]), (404, 404)); (self.t / "term-here").touch(); self.assertEqual(s(), "off")
@@ -105,17 +107,38 @@ class T(unittest.TestCase):
 
     def test_peaks(self):
         """The power limit (the owner, 2027-01-02): the 50 from before the deck are no alarm, new ones are, with the app that ran."""
-        p = lambda: self.get("/api/alerts"); w = lambda: self.get("/api/state")["trouble"] or []; time.sleep(1.5); self.assertEqual((p()["rows"], p()["peaks"], w()), ([], 50, [])); self.post("/api/apps/one/start"); self.done(); time.sleep(1); (self.t / "oc/oc3_event_cnt").write_text("53\n")
+        p = lambda: self.get("/shared/device/alerts"); w = lambda: self.get("/api/state")["trouble"] or []; time.sleep(1.5); self.assertEqual((p()["rows"], p()["peaks"], w()), ([], 50, [])); self.post("/api/apps/one/start"); self.done(); time.sleep(1); (self.t / "oc/oc3_event_cnt").write_text("53\n")
         self.assertTrue(any(w() or time.sleep(.1) for _ in range(60))); self.assertRegex(w()[0], r"^The power limit was reached 3 times in the last 10 minutes.*, while One ran\. The chip"); r = p()["rows"]; self.assertEqual([x["now"] for x in r], [True]); self.assertRegex(r[0]["text"], r"^The power limit was reached 3 times(, up to \d+ W)?, while One ran$"); (self.t / "oc/oc3_event_cnt").write_text("54\n"); time.sleep(1); self.assertIn("4 times", p()["rows"][0]["text"])
         (self.t / "oc/oc3_event_cnt").write_text("0\n"); time.sleep(1); self.assertEqual(len(p()["rows"]), 1); self.assertIn(["warn", "Power limit", "Reached 4 times in the last 24 hours. The chip slows down for these moments"], self.get("/api/check/new")["more"])
 
     def test_alerts(self):
         """Every alert gets a row with its times; the same one soon again stays in its row."""
-        p = lambda: [(x["text"], x["now"]) for x in self.get("/api/alerts")["rows"]]; d = "Docker does not answer, so no app can start"; w = lambda want: self.assertTrue(any(p() == want or time.sleep(.1) for _ in range(80)), p())
-        w([]); [((self.t / "docker.broken").touch(), w([(d, True)]), (self.t / "docker.broken").unlink(), w([(d, False)])) for _ in range(2)]; r = self.get("/api/alerts")["rows"][0]; self.assertGreater(r["to"], r["from"])
-        sys.path.insert(0, str(ROOT)); import device, sqlite3
+        p = lambda: [(x["text"], x["now"]) for x in self.get("/shared/device/alerts")["rows"]]; d = "Docker does not answer, so no app can start"; w = lambda want: self.assertTrue(any(p() == want or time.sleep(.1) for _ in range(80)), p())
+        w([]); [((self.t / "docker.broken").touch(), w([(d, True)]), (self.t / "docker.broken").unlink(), w([(d, False)])) for _ in range(2)]; r = self.get("/shared/device/alerts")["rows"][0]; self.assertGreater(r["to"], r["from"])
+        sys.path.insert(0, str(ROOT)); import sqlite3
         with sqlite3.connect(self.t / "data/usage.db", timeout=10) as c: c.execute("UPDATE alerts SET start=start-5000, end=end-5000 WHERE kind!='begin'")
         (self.t / "docker.broken").touch(); w([(d, True), (d, False)]); (self.t / "docker.broken").unlink()
+
+    def test_shared_page(self):
+        """What the other apps pass on (shared/README.md): the page, its figures, and a mark that it is the Deck."""
+        for p in ("state", "summary", "usage", "alerts", "disks", "settings"): c, h, b = self.raw("/shared/device/" + p); self.assertEqual((c, h["x-deck"]), (200, "1"), p); json.loads(b)
+        c, h, b = self.raw("/shared/device-page.js"); self.assertEqual((c, h["x-deck"], h["content-type"].split(";")[0]), (200, "1", "text/javascript")); self.assertIn(b"customElements.define('device-page'", b); self.assertEqual(set(self.get("/shared/device/state")), {"box", "running", "time", "lights", "trouble"}); self.assertEqual(self.req("/shared/device/x")[0], 404); self.assertEqual(self.req("/shared/box.py")[0], 404)
+
+    def test_light_from_an_app(self):
+        """App page -> app server -> Deck -> the app's own /api/light: once around, no more."""
+        self.post("/api/apps/two/start"); self.done(); self.assertEqual(self.get("/shared/device/state")["running"], ["Two"])
+        q = urllib.request.Request(f"http://127.0.0.1:{WEB}/shared/device/light", json.dumps({"which": "wifi", "on": False}).encode(), {"content-type": "application/json", "x-deck": "1"}); r = json.load(urllib.request.urlopen(q, timeout=10))
+        self.assertEqual(r, {"box": True, "wifi": False}); self.assertEqual((self.t / "light.asked").read_text().split(), ["forwarded", "own"])
+
+    def test_device_alone(self):
+        """An app in a container without the Deck: the same answers from its own copy; what it cannot know is left out."""
+        code = """import sys, json, time, os; sys.path.insert(0, sys.argv[1]); os.environ["DEVICE_CONTAINER"] = "1"
+from shared.device import Device
+d = Device(sys.argv[2] + "/alone", lambda: ["Mine"], steps=(.2, 1, 2)); d.start(); time.sleep(3); open(os.environ["DECK_OC"] + "/oc3_event_cnt", "w").write("51"); time.sleep(2.5)
+print(json.dumps({k: d.answer(k, "hours=1&ma=1") for k in ("state", "summary", "usage", "alerts", "disks", "settings", "x")} | {"light": d.light({"which": "wifi", "on": False}), "bad": d.light({"which": "x"})}))"""
+        r = subprocess.run([sys.executable, "-c", code, str(ROOT), str(self.t)], env=os.environ | {"DECK_OC": str(self.t / "oc"), "DECK_LEDS": str(self.t / "leds"), "DEVICE_LOOK": "0.3", "PATH": str(self.t / "none")}, capture_output=True, text=True, timeout=60); self.assertEqual(r.returncode, 0, r.stderr); j = json.loads(r.stdout)
+        self.assertEqual({k: v[0] for k, v in j.items()}, {"state": 200, "summary": 200, "usage": 200, "alerts": 200, "disks": 200, "settings": 200, "x": 404, "light": 200, "bad": 400}); s = j["state"][1]; self.assertEqual((s["running"], j["disks"][1], j["light"][1]["wifi"]), (["Mine"], {"disks": []}, False)); self.assertTrue(any("while Mine ran" in x for x in s["trouble"]), s)
+        d = j["settings"][1]; self.assertEqual((d["ntp"], d["nosleep"], d["zone"], d["power"]), (None, None, "", "")); self.assertIn("while Mine ran", j["alerts"][1]["rows"][0]["text"]); self.assertNotIn("Docker", str(j["alerts"][1]["watch"])); self.assertGreater(len(j["usage"][1]["series"]), 1); self.assertIn("GB of memory", j["summary"][1]["text"])
 
     def test_trouble_words(self):
         sys.path.insert(0, str(ROOT)); import check
@@ -132,18 +155,18 @@ class T(unittest.TestCase):
         (self.t / "docker.broken").touch(); time.sleep(4); self.assertEqual(self.get("/api/state")["trouble"], [])
 
     def test_disks(self):
-        (self.t / "video2").mkdir(); (self.t / "video2/a").write_bytes(os.urandom(1 << 20) * 120); (self.t / "one/.env").write_text(f"X=1\nWHERE={self.t}/video2\n"); sys.path.insert(0, str(ROOT)); import device, server
-        self.assertEqual([device.number(x) for x in ("44.07GB", "0B", "1.5MB", "", None)], [44.07e9, 0, 1.5e6, 0, 0]); self.assertIsNone(self.get("/api/disks")["disks"])
-        r = next(x for _ in range(100) if (x := self.get("/api/disks"))["disks"] or time.sleep(.1))["disks"]; rows = {n: g for d in r for n, g in d["rows"]}; self.assertEqual(rows.get("One: recordings"), .1, r); self.assertEqual(rows["Programs of the apps"], 1.5); self.assertEqual(r[0]["name"], "System disk"); self.assertNotIn("Two: recordings", rows)
+        (self.t / "video2").mkdir(); (self.t / "video2/a").write_bytes(os.urandom(1 << 20) * 120); (self.t / "one/.env").write_text(f"X=1\nWHERE={self.t}/video2\n"); sys.path.insert(0, str(ROOT)); import server; from shared import device
+        self.assertEqual([device.number(x) for x in ("44.07GB", "0B", "1.5MB", "", None)], [44.07e9, 0, 1.5e6, 0, 0]); self.assertIsNone(self.get("/shared/device/disks")["disks"])
+        r = next(x for _ in range(100) if (x := self.get("/shared/device/disks"))["disks"] or time.sleep(.1))["disks"]; rows = {n: g for d in r for n, g in d["rows"]}; self.assertEqual(rows.get("One: recordings"), .1, r); self.assertEqual(rows["Programs of the apps"], 1.5); self.assertEqual(r[0]["name"], "System disk"); self.assertNotIn("Two: recordings", rows)
         for d in r: self.assertAlmostEqual(sum(g for _, g in d["rows"]) + d["free"], d["total"], delta=2)
 
     def test_device(self):
-        time.sleep(3.5); b = self.get("/api/state")["box"]; self.assertTrue(0 <= b["cpu"] <= 100 and b["mem_total"] > 1, b); r = self.get("/api/usage?hours=1&ma=1"); self.assertGreater(len(r["series"]), 1); self.assertLessEqual({"ts", "cpu", "gpu", "mem", "temp", "gpu_ma"}, set(r["series"][-1]))
-        for q in ("hours=2", "hours=x", "ma=5", "hours=1%27"): self.assertEqual(self.req("/api/usage?" + q)[0], 400, q)
-        d = self.get("/api/device"); self.assertLessEqual({"zone", "ntp", "ports", "recovery", "power"}, set(d)); self.assertIn("name", d["ports"][0])
+        time.sleep(3.5); b = self.get("/api/state")["box"]; self.assertTrue(0 <= b["cpu"] <= 100 and b["mem_total"] > 1, b); r = self.get("/shared/device/usage?hours=1&ma=1"); self.assertGreater(len(r["series"]), 1); self.assertLessEqual({"ts", "cpu", "gpu", "mem", "temp", "gpu_ma"}, set(r["series"][-1]))
+        for q in ("hours=2", "hours=x", "ma=5", "hours=1%27"): self.assertEqual(self.req("/shared/device/usage?" + q)[0], 400, q)
+        d = self.get("/shared/device/settings"); self.assertLessEqual({"zone", "ntp", "ports", "recovery", "power"}, set(d)); self.assertIn("name", d["ports"][0])
 
     def test_usage_history(self):
-        sys.path.insert(0, str(ROOT)); import device
+        sys.path.insert(0, str(ROOT)); from shared import device
         u = device.Usage(self.t, None); t = int(time.time())
         with u.db() as d: d.executemany("INSERT INTO usage VALUES(?,?,?,?,?)", [(t - i * 60, 10, 100 if i < 60 else 0, 50, 40) for i in range(8 * 1440)])
         for h in (1, 24, 168): s = u.report(h, 2)["series"]; self.assertTrue(50 < len(s) <= 361, len(s)); self.assertEqual(s, sorted(s, key=lambda p: p["ts"])); self.assertGreater(s[0]["ts"], t - h * 3600 - 1); self.assertEqual(s[-1]["ts"], t)

@@ -13,6 +13,8 @@ class P:
             try: t = [x for x in json.load(urllib.request.urlopen("http://127.0.0.1:9344/json")) if x["type"] == "page"][0]; break
             except (OSError, IndexError): await asyncio.sleep(.3)
         self.ws = await websockets.connect(t["webSocketDebuggerUrl"], max_size=None); self.wait = {}; self.task = asyncio.create_task(self.read()); await self.c("Runtime.enable"); await self.c("Page.enable")
+        # the page Device is a part with its own root (shared/device-page.js): the steps look into both
+        await self.c("Page.addScriptToEvaluateOnNewDocument", source="const DP=()=>document.querySelector('device-page'),q1=s=>document.querySelector(s)||DP()?.shadowRoot.querySelector(s)||null,qa=s=>[...document.querySelectorAll(s),...(DP()?.shadowRoot.querySelectorAll(s)||[])];Object.defineProperty(window,'U',{get:()=>DP()?.p.M.U})")
     async def read(self):
         async for m in self.ws:
             m = json.loads(m)
@@ -21,13 +23,13 @@ class P:
     async def c(self, k, **a):
         self.n += 1; f = self.wait[self.n] = asyncio.get_running_loop().create_future(); await self.ws.send(json.dumps({"id": self.n, "method": k, "params": a})); r = await asyncio.wait_for(f, 20); assert "error" not in r, r; return r["result"]
     async def js(self, s):
-        r = await self.c("Runtime.evaluate", expression=s, awaitPromise=True, returnByValue=True); assert "exceptionDetails" not in r, s + str(r["exceptionDetails"])[:300]; return r["result"].get("value")
+        s = s.replace("document.querySelector(", "q1(").replace("document.querySelectorAll(", "qa("); r = await self.c("Runtime.evaluate", expression=s, awaitPromise=True, returnByValue=True); assert "exceptionDetails" not in r, s + str(r["exceptionDetails"])[:300]; return r["result"].get("value")
     async def until(self, s, sec=8):
         end = time.time() + sec
         while not await self.js(f"!!({s})"):
             assert time.time() < end, "waited for: " + s; await asyncio.sleep(.1)
     async def click(self, q):
-        Q = json.dumps(q); await self.until(f"document.querySelector({Q})&&!document.querySelector({Q}).disabled"); b = await self.js(f"(()=>{{const e=document.querySelector({Q});e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return [x,y,e.contains(h)]}})()"); assert b[2], q + " is covered"
+        Q = json.dumps(q); await self.until(f"document.querySelector({Q})&&!document.querySelector({Q}).disabled"); b = await self.js(f"(()=>{{const e=document.querySelector({Q});e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=(o=>o?.shadowRoot?o.shadowRoot.elementFromPoint(x,y):o)(document.elementFromPoint(x,y));return [x,y,e.contains(h)]}})()"); assert b[2], q + " is covered"
         for t in ("mousePressed", "mouseReleased"): await self.c("Input.dispatchMouseEvent", type=t, x=b[0], y=b[1], button="left", clickCount=1)
     async def text(self, q="#page"): return await self.js(f"document.querySelector({json.dumps(q)})?.innerText||''")
     async def size(self, w, h): await self.c("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False); await asyncio.sleep(.3)
@@ -96,7 +98,7 @@ async def _():
 
 @step("Device: live figures, the settings, both LEDs; boxes of one row are equally high")
 async def _():
-    await p.click("nav [data-go=device]"); await p.until("document.querySelector('#led')&&document.querySelector('#set').innerText.includes('Self-recovery')"); await p.until("document.querySelector('#about').innerText.includes('It is able to run New and Term')"); t = await p.text("#live"); ok(all(x in t for x in ("Processor", "GPU", "Memory", "Storage", "Temperature"))); t = await p.text("#set"); ok(all(x in t for x in ("LEDs", "Time zone", "Network", "Power used") if x != "Power used"), t)
+    await p.click("nav [data-go=device]"); await p.until("document.querySelector('#led')&&document.querySelector('#set').innerText.includes('Self-recovery')"); await p.until("document.querySelector('#about').innerText.includes('It is able to run New and Term')"); t = await p.text("#live"); ok(all(x in t for x in ("Processor", "GPU", "Memory", "Storage", "Temperature"))); t = await p.text("#set"); ok(all(x in t for x in ("LEDs", "Running since", "Network", "Power used") if x != "Power used"), t)
     for k, w, f in (("box", "system", "sys-led/brightness"), ("wifi", "Wi-Fi", "wlan-led/link")):
         for v, t in ((0, "off"), (1, "on")): await p.click(f"[data-led={k}{v}]"); await p.until(f"document.querySelector('#job').innerText=='The {w} LED is {t}'&&document.querySelector('[data-led={k}{v}]').getAttribute('aria-pressed')=='true'"); ok((T / "leds" / f).read_text().strip() == str(v))
     ok(await p.js("(()=>{const b=[...document.querySelectorAll('.two>.box')].map(x=>x.offsetHeight),l=[...document.querySelectorAll('.five>.box')].map(x=>x.offsetHeight);return l.length==5&&new Set(l).size==1&&b[0]==b[1]&&b[2]==b[3]})()"))
@@ -125,10 +127,16 @@ async def _():
     import sqlite3
     N = int(time.time()); await p.js("location.hash='device'"); await p.until("document.querySelector('#alerts .al')&&document.querySelector('#alerts').innerText.includes('Docker does not answer')"); (T / "oc/oc3_event_cnt").write_text("62\n"); await p.until("document.querySelector('.alarm')&&document.querySelector('#ok').innerText.includes('The power limit was reached 12 times')")
     with sqlite3.connect(T / "data/usage.db", timeout=10) as d: d.executemany("INSERT INTO alerts(start,end,kind,text,n,apps) VALUES(?,?,?,?,0,'')", [(N - h * 7000, N - h * 7000 + 900, f"t{h}", x) for h, x in enumerate(("The device is too hot, 86 °C", "The memory is almost full, 97 % are in use", "The disk at /media/video is missing", "One: its page does not work", "The system disk is almost full, 9 GB are free", "MeetBox is running, but no microphone is connected"), 1)])
-    await p.js("At=0"); await p.until("document.querySelector('#more').innerText=='More… (8)'"); t = await p.text("#alerts"); ok(await p.js("document.querySelectorAll('#alerts tr').length==6") and "Since" in t and "The power limit was reached 12 times" in t and "watches" not in t, t); await p.js("document.querySelector('#alerts').scrollIntoView({block:'center'})"); await p.shot("alerts"); await p.click("#more"); await p.until("document.querySelector('#allal tr')&&scrollY==0"); t = await p.text("#allal"); ok(await p.js("document.querySelectorAll('#allal tr').length==9&&document.querySelector('nav [data-go=device]').getAttribute('aria-current')=='page'") and "What the Deck watches" in t and "62 power peaks" in t, t); await asyncio.sleep(3); ok(await p.js("document.querySelectorAll('#allal tr').length==9")); await p.shot("alerts-all")
+    await p.js("DP().refresh()"); await p.until("document.querySelector('#more').innerText=='More… (8)'"); t = await p.text("#alerts"); ok(await p.js("document.querySelectorAll('#alerts tr').length==6") and "Since" in t and "The power limit was reached 12 times" in t and "watches" not in t, t); await p.js("document.querySelector('#alerts').scrollIntoView({block:'center'})"); await p.shot("alerts"); await p.click("#more"); await p.until("document.querySelector('#allal tr')&&scrollY==0"); t = await p.text("#allal"); ok(await p.js("document.querySelectorAll('#allal tr').length==9&&document.querySelector('nav [data-go=device]').getAttribute('aria-current')=='page'") and "What is watched" in t and "62 power peaks" in t, t); await asyncio.sleep(3); ok(await p.js("document.querySelectorAll('#allal tr').length==9")); await p.shot("alerts-all")
     await p.size(390, 700); await asyncio.sleep(.3); ok(await p.js("document.documentElement.scrollWidth<=innerWidth"), "the alerts do not fit a phone"); await p.shot("phone-alerts"); await p.size(1440, 900); await p.click(".back"); await p.until("document.querySelector('#alerts .al')&&location.hash=='#device'"); ok(await p.js("document.querySelectorAll('#alerts tr').length==6"))
     with sqlite3.connect(T / "data/usage.db", timeout=10) as d: d.execute("DELETE FROM peaks"); d.execute("DELETE FROM alerts WHERE kind!='begin'")
-    await p.until("document.querySelector('#ok').innerText.includes('All normal')"); await p.js("At=0"); await p.until("document.querySelector('#alerts').innerText.includes('None so far')"); await p.js("scrollTo(0,0)")
+    await p.until("document.querySelector('#ok').innerText.includes('All normal')"); await p.js("DP().refresh()"); await p.until("document.querySelector('#alerts').innerText.includes('None so far')"); await p.js("scrollTo(0,0)")
+
+@step("The shared Device page inside another app, which listens to nothing: it changes its view and shows its messages itself; without leds no switch")
+async def _():
+    await p.js("location.hash='about'"); await p.until("!DP()"); await p.js("(()=>{const d=document.createElement('div');d.id='other';for(const n of ['view','notice'])d.addEventListener(n,e=>e.stopPropagation());d.innerHTML='<style>button{color:lime}</style><device-page></device-page>';document.body.append(d)})()")
+    await p.until("document.querySelector('#led')&&document.querySelector('#more')"); ok(not await p.js("!!document.querySelector('[data-led]')")); await p.js("DP().setAttribute('leds','')"); await p.until("document.querySelector('[data-led=box0]')"); await p.js("document.querySelector('[data-led=box0]').click()"); await p.until("document.querySelector('#note').innerText=='The system LED is off'"); await p.js("document.querySelector('[data-led=box1]').click()"); await p.until("document.querySelector('#note').innerText=='The system LED is on'")
+    await p.js("document.querySelector('#more').click()"); await p.until("document.querySelector('#allal .wa')&&location.hash=='#about'"); await p.js("DP().shadowRoot.querySelector('.back').click()"); await p.until("document.querySelector('#live .box')"); await p.js("document.getElementById('other').remove()")
 
 @step("Projects: Check GitHub, shared features")
 async def _(): await p.click("nav [data-go=projects]"); await p.until("document.querySelectorAll('#sh tr').length>10"); await p.click("#git"); await p.until("document.querySelector('#job').innerText=='Checked'", 20); ok("Missing" in await p.text("#sh")); await p.shot("projects")

@@ -1,6 +1,6 @@
 # Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
 """Two pretend apps, a pretend docker and pretend lights in an empty folder: the tests never touch the real apps."""
-import hashlib, http.server, io, json, os, pathlib, shutil, socketserver, subprocess, tarfile, threading, time
+import hashlib, http.server, io, json, os, pathlib, shutil, socketserver, subprocess, tarfile, threading, time, urllib.request
 
 
 FACTS = {"orin": True, "module": "Jetson Orin NX 16 GB", "l4t": "36.4.4", "ram": 15.3, "ram_free": 9, "docker": "nvidia", "compose": True, "gpu": True, "disk": 100, "cores": 8, "load": 1, "power": "40W", "temp": 50, "lan": 1000, "net": True, "clock": True, "ports": [], "mic": False, "screen": True, "cameras": 0}
@@ -32,6 +32,12 @@ def handler(t):
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a): super().__init__(*a, directory=str(t / "web"))
         def log_message(self, *a): pass
+        def do_POST(self):
+            """Two's own lights, and the shared page of another app: it passes the switch on to the Deck, which has the port before this one."""
+            b = self.rfile.read(int(self.headers["content-length"]))
+            if self.path == "/api/light": j = json.loads(b); note(t / "light.asked", "own"); (t / "leds" / {"box": "sys-led/brightness", "wifi": "wlan-led/link"}[j["which"]]).write_text(f"{int(j['on'])}\n"); [(t / f"leds/wlan-led/{x}").write_text("0\n") for x in ("tx", "rx") if j["which"] == "wifi"]; r = b"{}"
+            else: note(t / "light.asked", "forwarded"); r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{self.server.server_port - 1}{self.path}", b, {"content-type": "application/json", "x-deck": "1"}), timeout=8).read()
+            self.send_response(200); self.send_header("content-length", str(len(r))); self.end_headers(); self.wfile.write(r)
         def do_GET(self):
             f = t / "web" / self.path.strip("/"); r = self.headers.get("Range")
             if not f.name.startswith("model") or not f.is_file(): return super().do_GET()
@@ -73,7 +79,7 @@ def make(t, web=8199):
         d = t / "apps" / i; d.mkdir(parents=True)
         (d / "a.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><rect width="16" height="10" fill="#357"/></svg>'); (d / "b.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><rect width="16" height="10" fill="#753"/></svg>')
         (d / "app.json").write_text(json.dumps({"order": o, "name": n, "line": f"The {n} app", "about": "For tests <b>only</b>", "features": ["A", "B"], "color": "#234", "port": 9, "dir": str(t / i), "data": {"name": "Recordings", "env": "WHERE", "path": str(t / "video")}, "start": ["scripts/x", "start"], "off": ["scripts/x", "off"], "containers": f"^{i}-",
-            "health": f"http://127.0.0.1:{web}/{i}", "busy": [{"url": f"http://127.0.0.1:{web}/{i}.busy", "match": "live", "text": "A meeting is running"}], "off_note": f"{n} stops.", "needs": {"memory": "13 GB"}, "licence": "AGPL-3.0", "source": f"http://127.0.0.1:{web}/{'open' if i == 'one' else 'private'}", "tested": ["This box"], "shots": [{"file": "a.svg", "text": "First"}, {"file": "b.svg", "text": "Second"}]}))
+            "health": f"http://127.0.0.1:{web}/{i}", "busy": [{"url": f"http://127.0.0.1:{web}/{i}.busy", "match": "live", "text": "A meeting is running"}], "off_note": f"{n} stops.", **({"lights": f"http://127.0.0.1:{web}/api/light"} if i == "two" else {}), "needs": {"memory": "13 GB"}, "licence": "AGPL-3.0", "source": f"http://127.0.0.1:{web}/{'open' if i == 'one' else 'private'}", "tested": ["This box"], "shots": [{"file": "a.svg", "text": "First"}, {"file": "b.svg", "text": "Second"}]}))
     for i, j in (("three", {"order": 3, "name": "Three", "dir": str(t / "three"), "missing": "Needs an installer", "source": "https://example.invalid"}), ("web", {"order": 4, "name": "Site", "online": "https://example.invalid"})):
         d = t / "apps" / i; d.mkdir(); (d / "app.json").write_text(json.dumps({"line": "x", "about": "x", "features": [], "color": "#345", "licence": "x", "tested": [], "shots": []} | j))
     sh(t / "bin/pgrep", f"[ -e {t}/term.on ] && echo 1234\n"); d = t / "apps/term"; d.mkdir()  # installed and run in a terminal

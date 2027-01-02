@@ -1,9 +1,10 @@
 # Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
-"""The load of the device over time, and its settings, for the page Device. Python only, nothing to install.
+"""The figures behind the page Device (device-page.js): load over time, alerts, disks, settings. Python only, nothing to install.
+The Deck uses it, and an app in a container takes the folder shared/ along for a device without the Deck: see class Device and shared/README.md.
+What a container cannot see is left out (None), never shown wrong.
 Read every second. The last hour is kept in memory (one point for 10 seconds), one average a minute on disk for 7 days."""
-import bisect, contextlib, glob, json, os, pathlib, re, shutil, socket, sqlite3, subprocess, threading, time
-from check import out, peaks
-from shared.box import read
+import bisect, contextlib, fcntl, glob, json, os, pathlib, re, shutil, socket, sqlite3, struct, subprocess, threading, time, urllib.parse
+from .box import Lights, Sensors, board, read
 KEEP, KEYS = 7 * 86400, ("cpu", "gpu", "mem", "temp")
 LAN = {"enP7p1s0": "LAN 1", "enP8p1s0": "LAN 2"}  # as printed beside the sockets of the E5-N, same names as in NVS
 
@@ -68,6 +69,38 @@ class Alerts:
         return {"since": max(since, round(t - 30 * 86400)), "rows": sorted(rows, key=lambda r: not r["now"]), "most": most}
 
 
+def out(*c, sec=15):
+    try: r = subprocess.run(c, capture_output=True, text=True, timeout=sec, stdin=subprocess.DEVNULL); return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired): return ""
+
+
+def names(l): return l[0] if len(l) == 1 else ", ".join(l[:-1]) + " and " + l[-1]
+
+
+def trouble(f):
+    """What is wrong now, in sentences; nothing = all normal. mem and temp are averages of the last minute. A full disk of recordings is normal: the oldest make room."""
+    l = [] if f["docker"] else ["Docker does not answer, so no app can start"]
+    l += [f"{n}: {names(b)} {'does' if len(b) == 1 else 'do'} not work" for n, b in f["bad"]]
+    if f.get("unlinked"): l.append(f"NVIDIA's part for Docker is missing, so {names(f['unlinked'])} cannot start. In a terminal: ~/deck/scripts/setup-device")
+    if f["no_mic"]: l.append(f"{names(f['no_mic'])} is running, but no microphone is connected")
+    l += [f"The disk at {d} is missing" for d in f["lost"]]
+    if f["disk_free"] < min(10, f["disk_total"] / 10): l.append(f"The system disk is almost full, {f['disk_free']} GB are free")
+    if (f["mem"] or 0) >= 96: l.append(f"The memory is almost full, {round(f['mem'])} % are in use")
+    if (f["temp"] or 0) >= 85: l.append(f"The device is too hot, {round(f['temp'])} °C")
+    return l + power(f.get("peaks"))
+
+
+def power(l): return [peaks(k, n, w, apps, " in the last 10 minutes") + ". " + ("Check the power adapter and its cable" if k == 1 else "The chip slows down for each of these moments") for k, n, w, apps in l or []]
+def peaks(kind, n, watt, apps, when=""): return ("The supply voltage was too low " if kind == 1 else "The power limit was reached ") + times(n) + when + (f", up to {round(watt)} W" if watt and kind != 1 else "") + (f", while {names(apps)} ran" if apps else "")
+
+
+def times(n): return "once" if n == 1 else f"{n:,} times"
+WATCH = ["85 °C or hotter", "Memory 96 % full", "System disk almost full", "Power limit reached, or the supply voltage too low"]  # as in trouble()
+
+
+def contained(): return os.path.exists("/.dockerenv") or bool(os.environ.get("DEVICE_CONTAINER"))
+
+
 def mean(v): v = [x for x in v if x is not None]; return round(sum(v) / len(v), 1) if v else None
 
 
@@ -121,17 +154,19 @@ class Usage:
 
 def ports():
     """The sockets and the Wi-Fi of the device, with their addresses."""
-    try: ip = {x["ifname"]: next((a["local"] for a in x["addr_info"]), "") for x in json.loads(out("ip", "-j", "-4", "addr", "show", "scope", "global") or "[]")}
-    except (ValueError, KeyError): ip = {}
+    def address(n):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try: return socket.inet_ntoa(fcntl.ioctl(s, 0x8915, struct.pack("256s", n.encode()[:15]))[20:24])
+            except OSError: return ""
     l = []
     for d in sorted(glob.glob("/sys/class/net/[ew]*")):
         n = os.path.basename(d); w = os.path.isdir(d + "/wireless")
         if not os.path.exists(d + "/device"): continue
-        up = read(d + "/operstate") == "up"; r = {"name": "Wi-Fi" if w else LAN.get(n, n), "up": up, "ip": ip.get(n, ""), "text": ""}
+        up = read(d + "/operstate") == "up"; r = {"name": "Wi-Fi" if w else LAN.get(n, n), "up": up, "ip": address(n), "text": ""}
         if w and up: m = re.search(r"^yes:(.*):(\d+)$", out("nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi", "list", "ifname", n, "--rescan", "no"), re.M); r["text"] = re.sub(r"\\(.)", r"\1", m[1]) + f", signal {m[2]} %" if m else ""
         elif up and (s := read(d + "/speed") or "").isdigit(): r["text"] = f"{int(s) // 1000} Gbit/s" if int(s) >= 1000 else f"{s} Mbit/s"
         l.append(r)
-    return l + ([{"name": "Tailscale", "up": True, "ip": ip["tailscale0"], "text": ""}] if ip.get("tailscale0") else [])
+    return l + ([{"name": "Tailscale", "up": True, "ip": t, "text": ""}] if (t := address("tailscale0")) else [])
 
 
 _seen, _lock = [0.0, None], threading.Lock()
@@ -140,10 +175,11 @@ def settings():
     with _lock:
         if _seen[1] and time.monotonic() - _seen[0] < 10: return _seen[1]
         t = dict(l.split("=", 1) for l in out("timedatectl", "show").splitlines() if "=" in l); panic = int(read("/proc/sys/kernel/panic") or 0)
-        try: nosleep = os.readlink("/etc/systemd/system/suspend.target") == "/dev/null"
+        units = os.environ.get("DEVICE_SYSTEMD", "" if contained() else "/etc/systemd/system"); inside = not t and contained(); net = ports()
+        try: nosleep = os.readlink(units + "/suspend.target") == "/dev/null" if units else None
         except OSError: nosleep = False
-        _seen[:] = time.monotonic(), {"name": socket.gethostname(), "since": round(time.time() - float((read("/proc/uptime") or "0").split()[0])), "power": next(iter(re.findall(r"Mode: *(\S+)", out("nvpmodel", "-q"))), ""),
-            "zone": t.get("Timezone") or read("/etc/timezone") or "", "ntp": t.get("NTP") == "yes", "synced": t.get("NTPSynchronized") == "yes", "recovery": panic if panic > 0 else 0, "nosleep": nosleep, "ports": ports()}
+        _seen[:] = time.monotonic(), {"name": "" if contained() and not net else socket.gethostname(), "since": round(time.time() - float((read("/proc/uptime") or "0").split()[0])), "power": next(iter(re.findall(r"Mode: *(\S+)", out("nvpmodel", "-q"))), ""),
+            "zone": "" if inside else t.get("Timezone") or read("/etc/timezone") or "", "ntp": None if inside else t.get("NTP") == "yes", "synced": t.get("NTPSynchronized") == "yes", "recovery": panic if panic > 0 else 0, "nosleep": nosleep, "ports": net if net or not contained() else None}
         return _seen[1]
 
 
@@ -185,6 +221,50 @@ class Disks:
             rows += [r for r in (["System and other" if at == "/" else "Other", rest], ["Kept back by Linux", kept]) if r[1] >= .1]
             l.append({"name": name, "total": round(u.total / 1e9), "free": round(u.free / 1e9), "rows": rows, "note": " ".join(notes) if at != "/" else ""})
         return l
+
+
+class Device:
+    """Everything the page asks for, by answer(). apps(): the names of what runs. lights: show() and set(which, on). parts(): see Disks; None: the disks are not shown.
+    An app on a device without the Deck: d = Device(folder, lambda: ["MeetBox"]); d.start(); then answer() and light() for /shared/device/."""
+    def __init__(self, folder, apps=lambda: [], parts=None, lights=None, steps=(), summary=None, watch=WATCH):
+        pathlib.Path(folder).mkdir(parents=True, exist_ok=True); self.apps, self.sensors, self.board, self.lights, self.watch, self.trouble = apps, Sensors(), board(), lights or Lights(), watch, None
+        self.usage = Usage(folder, Sensors(), *steps); self.disks = Disks(parts) if parts else None; self.summary = summary or self.about
+
+    def start(self):
+        """Measures and looks for trouble. The Deck has its own look, with Docker and the apps."""
+        for f in (self.usage.run, self.look): threading.Thread(target=f, daemon=True).start()
+
+    def look(self):
+        while True:
+            try: b = self.sensors.read(); self.usage.peaks.apps = list(self.apps()); self.see(trouble({"docker": True, "bad": [], "no_mic": [], "lost": [], **b, **self.usage.sum(60, ("mem", "temp")), "peaks": self.usage.peaks.recent(600)}))
+            except Exception as e: print("device:", type(e).__name__, e, flush=True)
+            time.sleep(float(os.environ.get("DEVICE_LOOK", 10)))
+
+    def see(self, now):
+        """Peaks write their own rows."""
+        self.trouble = now; p = power(self.usage.peaks.recent(600)); self.usage.peaks.alerts.see([s for s in now if s not in p])
+
+    def about(self):
+        b = self.sensors.read(); return f"This device has {round(b['mem_total'] / 4 + .49) * 4} GB of memory, {os.cpu_count()} processor cores and {b['disk_free']} GB of free storage." if b["mem_total"] else ""
+
+    def state(self): return {"box": self.sensors.read() | {k: v for k, v in self.usage.now().items() if v is not None} | self.board, "running": list(self.apps()), "time": round(time.time()), "lights": self.lights.show(), "trouble": self.trouble}
+
+    def answer(self, what, query=""):
+        """(code, answer) for GET /shared/device/<what>."""
+        if what == "state": return 200, self.state()
+        if what == "summary": return 200, {"text": self.summary()}
+        if what == "disks": return 200, self.disks.show() if self.disks else {"disks": []}
+        if what == "settings": return 200, settings()
+        if what == "alerts": return 200, self.usage.peaks.alerts.report() | {"peaks": sum(self.usage.peaks.count().values()), "watch": self.watch}
+        if what == "usage":
+            q = urllib.parse.parse_qs(query); n = lambda k, d, ok: int(v) if (v := q.get(k, [d])[0]) in ok else None; h, ma = n("hours", "24", ("1", "24", "168")), n("ma", "0", ("0", "1", "2", "3", "6", "12", "24"))
+            return (400, {"error": "Not understood"}) if None in (h, ma) else (200, self.usage.report(h, ma))
+        return 404, {"error": "Not found"}
+
+    def light(self, b):
+        """(code, answer) for POST /shared/device/light with {"which": "box" or "wifi", "on": true or false}."""
+        if not isinstance(b, dict) or b.get("which") not in ("box", "wifi") or not isinstance(b.get("on"), bool): return 400, {"error": "Not understood"}
+        return (200, self.lights.show()) if self.lights.set(b["which"], b["on"]) else (409, {"error": "The light could not be switched"})
 
 
 def number(s):

@@ -7,8 +7,9 @@ Only one heavy app at a time: the box has 16 GB for everything."""
 import ctypes, grp, json, os, pathlib, pwd, re, shlex, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = pathlib.Path(__file__).resolve().parent; sys.path.insert(0, str(ROOT))
-from shared.box import Lights, Sensors, board, read
-import check, device, install, online
+from shared.box import Lights, read
+import check, install, online
+from shared import device
 E = os.environ.get
 CONF = json.loads((ROOT / "deck.json").read_text()); PORT = int(E("DECK_PORT", CONF["port"])); ONE = CONF["one_click"] = E("DECK_ONE_CLICK", str(int(CONF.get("one_click", False)))) == "1"  # off: the page shows the commands to install, and installs nothing itself (owner, 12-31)
 DATA = pathlib.Path(E("DECK_DATA", ROOT / "data"))
@@ -78,15 +79,21 @@ class App:
         return ""
 
 
+class Switch:
+    """The lights for the shared page: switched through the app that keeps them too (Deck.light)."""
+    def __init__(self, deck): self.show, self.set = deck.lights.show, deck.light
+
+
 class Deck:
     def __init__(self):
-        self.lock, self.job, self.sensors, self.lights = threading.Lock(), None, Sensors(), Lights(); self.board = board(); self.seen, self.at = [], 0; self.files, self.work_on = install.Files(DATA), None
+        self.lock, self.job = threading.Lock(), None; self.seen, self.at = [], 0; self.files, self.work_on = install.Files(DATA), None
         self.apps = {}
         for r in APPS:
             for d in sorted(r.glob("*/app.json")):
                 try: a = App(d.parent); self.apps[a.id] = a
                 except (ValueError, KeyError, re.error) as e: print(f"app {d.parent.name} left out: {e}", flush=True)
-        self.order = sorted(self.apps.values(), key=lambda a: (a.j.get("order", 99), a.id)); DATA.mkdir(parents=True, exist_ok=True); self.usage = device.Usage(DATA, Sensors(), *json.loads(E("DECK_STEPS", "[]"))); self.disks, self.docker, self.trouble, self.open, self.update = device.Disks(self.parts), True, None, {}, {"newer": False, "busy": False, "error": ""}; self.build = run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"])[1] if (ROOT / ".git").exists() else ""
+        self.order = sorted(self.apps.values(), key=lambda a: (a.j.get("order", 99), a.id)); self.dev = device.Device(DATA, lambda: [a.j["name"] for a in self.order if self.state(a) == "running"], self.parts, None, json.loads(E("DECK_STEPS", "[]")), lambda: self.summary()["text"], [*device.WATCH[:2], "System disk almost full, or a disk missing", *device.WATCH[3:], "Docker does not answer", "An app or a part of it does not work", "MeetBox runs without a microphone"])
+        self.sensors, self.lights, self.usage = self.dev.sensors, self.dev.lights, self.dev.usage; self.dev.lights = Switch(self); self.docker, self.open, self.update = True, {}, {"newer": False, "busy": False, "error": ""}; self.build = run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"])[1] if (ROOT / ".git").exists() else ""
 
     # ---- what runs
     def containers(self, new=False):
@@ -121,7 +128,7 @@ class Deck:
         apps = []
         for a in self.order:
             j = {k: v for k, v in a.j.items() if k not in ("start", "off", "containers", "busy", "health", "dir", "limits", "install", "parts", "installed", "process", "data")}; s = self.state(a); apps.append(j | ({"bad": self.bad(a), "lan": self.reach(a)} if s == "running" else {}) | {"id": a.id, "state": s, "open": self.open.get(a.id, False), "can_install": bool(a.j.get("install") or a.j.get("scripts")), "begun": ONE and bool(a.j.get("install")) and s == "missing" and a.part.is_dir()})
-        return {"deck": CONF, "apps": apps, "job": self.job, "box": self.sensors.read() | {k: v for k, v in self.usage.now().items() if v is not None} | self.board, "time": round(time.time()), "lights": self.lights.show(), "trouble": self.trouble, "update": self.update, "build": self.build}
+        return {"deck": CONF, "apps": apps, "job": self.job, **{k: v for k, v in self.dev.state().items() if k != "running"}, "update": self.update, "build": self.build}
 
     def summary(self):
         """What this device is and can do, in sentences. Read again each time, the search for cameras once a minute."""
@@ -136,7 +143,7 @@ class Deck:
                 if self.docker and t - asked > float(E("DECK_LINK", 60)): asked = t; r = subprocess.run(["docker", "info", "--format", "{{json .Runtimes}}"], capture_output=True, text=True, timeout=15); linked = r.returncode != 0 or "nvidia" in r.stdout
                 now = check.trouble({"docker": self.docker, "unlinked": [] if linked or not self.docker else [a.j["name"] for a in self.order if a.names and a.installed], "bad": [(a.j["name"], b) for a in old if self.ready(a) and (b := self.bad(a))] + [(a.j["name"], ["its page"]) for a in old if not self.ready(a)], "no_mic": [a.j["name"] for a in run if a.j.get("limits", {}).get("mic")] if not check.mic() else [],
                                      "lost": check.lost(), **{k: v for k, v in self.sensors.read().items() if k.startswith("disk_")}, **m})
-                kind = lambda s: re.sub(r"[\d.]+", "", s); was = {kind(s) for s in last}; self.trouble = [s for s in now if kind(s) in was]; last = now; p = check.power(m["peaks"]); self.usage.peaks.alerts.see([s for s in self.trouble if s not in p])
+                kind = lambda s: re.sub(r"[\d.]+", "", s); was = {kind(s) for s in last}; self.dev.see([s for s in now if kind(s) in was]); last = now
             except Exception as e: print("health:", type(e).__name__, e, flush=True)
             time.sleep(float(E("DECK_HEALTH", 10)))
 
@@ -338,7 +345,7 @@ class Page(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, kind="application/json", keep=False):
         b = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode(); self.send_response(code)
-        for k, v in (("content-type", kind), ("content-length", len(b)), ("cache-control", "max-age=300" if keep else "no-store"), ("x-content-type-options", "nosniff"), ("x-frame-options", "DENY"), ("referrer-policy", "no-referrer")): self.send_header(k, str(v))
+        for k, v in (("content-type", kind), ("content-length", len(b)), ("cache-control", "max-age=300" if keep else "no-store"), ("x-content-type-options", "nosniff"), ("x-frame-options", "DENY"), ("referrer-policy", "no-referrer"), ("x-deck", "1")): self.send_header(k, str(v))
         self.end_headers(); self.wfile.write(b) if self.command != "HEAD" else None
 
     def known(self):
@@ -353,12 +360,8 @@ class Page(BaseHTTPRequestHandler):
         if p == "/licence": return self.send(200, (ROOT / "LICENSE").read_bytes(), "text/plain; charset=utf-8", True)
         if p == "/api/state": return self.send(200, deck.show())
         if p == "/api/summary": return self.send(200, deck.summary())
-        if p == "/api/disks": return self.send(200, deck.disks.show())
-        if p == "/api/device": return self.send(200, device.settings())
-        if p == "/api/alerts": return self.send(200, deck.usage.peaks.alerts.report() | {"peaks": sum(deck.usage.peaks.count().values())})
-        if p == "/api/usage":
-            q = urllib.parse.parse_qs(self.path.partition("?")[2]); n = lambda k, d, ok: int(v) if (v := q.get(k, [d])[0]) in ok else None; h, ma = n("hours", "24", ("1", "24", "168")), n("ma", "0", ("0", "1", "2", "3", "6", "12", "24"))
-            return self.send(400, {"error": "Not understood"}) if None in (h, ma) else self.send(200, deck.usage.report(h, ma))
+        if p == "/shared/device-page.js": return self.send(200, (ROOT / "shared/device-page.js").read_bytes(), "text/javascript; charset=utf-8")
+        if m := re.fullmatch(r"/shared/device/([a-z]+)", p): return self.send(*deck.dev.answer(m[1], self.path.partition("?")[2]))
         if p == "/api/projects" and CONF.get("projects"): return self.send(200, deck.projects())
         if m := re.fullmatch(r"/api/check/([\w-]+)", p): return self.send(*deck.check(m[1]))
         if (m := re.fullmatch(r"/readme/([\w-]+)", p)) and (a := deck.apps.get(m[1])) and a.j.get("readme"): return self.send(200, (a.d / "README.md").read_bytes(), "text/plain; charset=utf-8")
@@ -379,7 +382,7 @@ class Page(BaseHTTPRequestHandler):
         if m: return self.send(*deck.ask(m[1], m[2], b.get("switch") is True))
         m = re.fullmatch(r"/api/apps/([\w-]+)/(install|stop|password)", self.path)
         if m: return self.send(*(deck.put(m[1], b.get("answers")) if m[2] == "install" else deck.stop(m[1]) if m[2] == "stop" else deck.password(m[1])))
-        if self.path == "/api/light" and b.get("which") in ("box", "wifi") and isinstance(b.get("on"), bool): return self.send(200, deck.lights.show()) if deck.light(b["which"], b["on"]) else self.send(409, {"error": "The light could not be switched"})
+        if self.path == "/shared/device/light": return self.send(*deck.dev.light(b))
         if self.path == "/api/update": return self.send(*deck.renew())
         if self.path == "/api/projects" and CONF.get("projects"): return self.send(200, deck.projects(True))
         self.send(404, {"error": "Not found"})

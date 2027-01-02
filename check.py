@@ -1,6 +1,7 @@
 # Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
 """Can this box run an app? look() reads the box, judge() compares it with the limits in app.json. It only reads, but for a short test of the graphics chip."""
 import ctypes, glob, json, os, pathlib, re, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+from shared.device import names, out, peaks, power, times, trouble
 MODULES = {"p3767-0000": "Jetson Orin NX 16 GB", "p3767-0001": "Jetson Orin NX 8 GB", "p3767-0003": "Jetson Orin Nano 8 GB", "p3767-0004": "Jetson Orin Nano 4 GB", "p3767-0005": "Jetson Orin Nano 8 GB",
            "p3701-0000": "Jetson AGX Orin", "p3701-0004": "Jetson AGX Orin 32 GB", "p3701-0005": "Jetson AGX Orin 64 GB", "p3701-0008": "Jetson AGX Orin Industrial"}
 
@@ -8,11 +9,6 @@ MODULES = {"p3767-0000": "Jetson Orin NX 16 GB", "p3767-0001": "Jetson Orin NX 8
 def text(p):
     try: return pathlib.Path(p).read_text().replace("\0", " ").strip()
     except (OSError, UnicodeDecodeError): return ""
-
-
-def out(*c, sec=15):
-    try: r = subprocess.run(c, capture_output=True, text=True, timeout=sec, stdin=subprocess.DEVNULL); return r.stdout.strip() if r.returncode == 0 else ""
-    except (OSError, subprocess.TimeoutExpired): return ""
 
 
 def gpu():
@@ -87,26 +83,6 @@ def lost():
 def mic(): return any(l.startswith("card") and "APE" not in l for l in out("arecord", "-l").splitlines())
 
 
-def trouble(f):
-    """What is wrong now, in sentences; nothing = all normal. mem and temp are averages of the last minute. A full disk of recordings is normal: the oldest make room."""
-    l = [] if f["docker"] else ["Docker does not answer, so no app can start"]
-    l += [f"{n}: {names(b)} {'does' if len(b) == 1 else 'do'} not work" for n, b in f["bad"]]
-    if f.get("unlinked"): l.append(f"NVIDIA's part for Docker is missing, so {names(f['unlinked'])} cannot start. In a terminal: ~/deck/scripts/setup-device")
-    if f["no_mic"]: l.append(f"{names(f['no_mic'])} is running, but no microphone is connected")
-    l += [f"The disk at {d} is missing" for d in f["lost"]]
-    if f["disk_free"] < min(10, f["disk_total"] / 10): l.append(f"The system disk is almost full, {f['disk_free']} GB are free")
-    if (f["mem"] or 0) >= 96: l.append(f"The memory is almost full, {round(f['mem'])} % are in use")
-    if (f["temp"] or 0) >= 85: l.append(f"The device is too hot, {round(f['temp'])} °C")
-    return l + power(f.get("peaks"))
-
-
-def power(l): return [peaks(k, n, w, apps, " in the last 10 minutes") + ". " + ("Check the power adapter and its cable" if k == 1 else "The chip slows down for each of these moments") for k, n, w, apps in l or []]
-def peaks(kind, n, watt, apps, when=""): return ("The supply voltage was too low " if kind == 1 else "The power limit was reached ") + times(n) + when + (f", up to {round(watt)} W" if watt and kind != 1 else "") + (f", while {names(apps)} ran" if apps else "")
-
-
-def times(n): return "once" if n == 1 else f"{n:,} times"
-
-
 def look(ports=(), build=False):
     if os.environ.get("DECK_FACTS"): return base()
     t = {text(d + "/type"): text(d + "/temp") for d in glob.glob("/sys/class/thermal/thermal_zone*")}.get("tj-thermal", "")
@@ -117,7 +93,6 @@ def look(ports=(), build=False):
 
 
 def size(f): return next((n for n in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128) if n >= f["ram"]), round(f["ram"]))  # Linux sees a bit less than is built in: 15.3 are 16 GB
-def names(l): return l[0] if len(l) == 1 else ", ".join(l[:-1]) + " and " + l[-1]
 PARTS = (("cam", "cameras", "an ONVIF camera"), ("mic", "mic", "a microphone"), ("screen", "screen", "a screen"))
 
 

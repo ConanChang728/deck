@@ -1,6 +1,7 @@
 [
  {"name": "Same logo", "text": "The orange cube, the owner’s only logo", "find": {"meetbox": [["static/logo.svg", "M60 4l48 24v48"]], "nvs": [["setup/static/logo.svg", "M60 4l48 24v48"]]}},
  {"name": "Device LEDs", "text": "System and Wi-Fi light on and off", "find": {"meetbox": [["app/light.py", "class Lights"]], "nvs": [["setup/app.py", "/api/light"]]}},
+ {"name": "Device page", "text": "The same page in every app: figures, System Alerts, disks, settings", "find": {"meetbox": [["static/index.html", "<device-page"]], "nvs": [["setup/static/index.html", "<device-page"], ["setup/static/js/settings.js", "<device-page"], ["setup/static/js/core.js", "<device-page"]]}},
  {"name": "About page", "text": "What the app is, opened by its logo", "find": {"meetbox": [["static/index.html", "async function about\\("]], "nvs": [["setup/static/js/settings.js", "settings-about"]]}},
  {"name": "License page", "text": "All parts and their licences", "find": {"meetbox": [["app/licenses.py", "."]], "nvs": [["setup/static/js/settings.js", "settings-license"]]}},
  {"name": "Open source licence", "text": "LICENSE file in the project", "find": {"meetbox": [["LICENSE", "."]], "nvs": [["LICENSE", "."]]}, "todo": {"meetbox": "Demo2 must leave the git history before it is public"}},
