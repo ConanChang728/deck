@@ -6,9 +6,10 @@ Goal: open source apps for Jetson Orin NX, one deck to run them, shared parts wr
 
 | Priority | What | State |
 |---|---|---|
-| 1 | **Apps that fit a mobile phone.** NVS: Live, Search and the menu are done, the other pages are left (its own docs/ROADMAP.md, "Phone-friendly UI"). Deck and MeetBox have phone layouts; check them again on a real phone | Not started for the pages that are left |
+| 1 | **Apps that fit a mobile phone.** NVS: all pages since its 0.14.0. Deck and MeetBox have phone layouts. Left: look at all three on a real phone | Waits for the look on a phone |
 | 2 | **PC versions: Intel processor and NVIDIA card.** VLM should run as it is. Deck: installer, hardware check, load figures (small). MeetBox: speech and translation engine built for PC, camera program for PC, faces without the DLA (medium). NVS: installer, recorder image for PC, detector and Image to Text built on the PC base, video decoding (medium to large). NanoSAM: new PC container (medium). MeetBox first | Not started. Read from the files, not tested. Needs a PC to test on: Ubuntu 22.04, card with 8 GB or more |
 | Later, low | **Less crowded design for all apps** (Deck, NVS, MeetBox), once everything is stable (owner, 12-31). Gaps 16 px between pictures, 24 px between cards, 40 px between sections, at least 32 px at the sides; five text sizes only: 12, 14, 16, 20, 28; one thin border per card, no lines inside; colour only where it means something. All technical details stay | Drawn, not built |
+| Later, low | **System Alerts on the phone when the Deck is not open** (Telegram first, or email). Until then they show only in the Deck and on the Device page of the apps (owner, 2027-01-02) | Not started |
 
 ## Steps
 
