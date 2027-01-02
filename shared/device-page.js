@@ -1,4 +1,4 @@
-/* Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: Apache-2.0 */
 /* The one Device page of all apps, System Alerts included. How to use it: shared/README.md
    <device-page base="/shared/device" leds></device-page>   leds: may switch the lights. view="alerts": the page with all alerts.
    Events, both can be stopped by preventDefault: "view" (detail: "" or "alerts") before it changes its view itself, "notice" (detail: {text, bad}) before it shows a message itself.

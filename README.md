@@ -71,4 +71,4 @@ The device itself and the owner's Tailscale devices. There is no sign-in, so it 
 Tested on one device: E5-N (EEP-150N), Jetson Orin NX 16 GB, JetPack 6.2. Not tried on others.
 
 ## License
-AGPL-3.0 or later, see `LICENSE`. Each app has its own license.
+AGPL-3.0 or later, see `LICENSE`. The folder `shared/` is Apache-2.0, see `shared/LICENSE`, so that every app may hold a copy of it. Each app has its own license.

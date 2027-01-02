@@ -105,6 +105,11 @@ class T(unittest.TestCase):
             j = json.loads(f.read_text())
             if "license_text" in j: self.assertTrue(all(x["url"].startswith("https://github.com/") for x in j["license_links"]), f)
 
+    def test_shared_is_apache(self):
+        """shared/ goes into the other apps, one of them Apache-2.0: no AGPL file in it, and its license text is beside it."""
+        self.assertIn("Apache License", (ROOT / "shared/LICENSE").read_text())
+        for f in (*ROOT.glob("shared/*.py"), *ROOT.glob("shared/*.js")): self.assertIn("SPDX-License-Identifier: Apache-2.0", f.read_text().split("\n")[0], f)
+
     def test_no_box_in_words(self):
         for f in (*ROOT.glob("apps/*/app.json"), ROOT / "shared/shared.json", ROOT / "deck.json"): self.assertNotRegex(f.read_text(), r'(?i)"[^"]*(\b(this|the|a) box\b|\bbox LED)', f)
 

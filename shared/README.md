@@ -2,6 +2,8 @@
 
 The Device page (figures, usage chart, System Alerts, disks, settings) is one file, `device-page.js`. Every app shows the same page with the same figures: they come from the Deck on this device.
 
+License of this folder: Apache-2.0, see `LICENSE` here. Copyright (C) 2026 Conan Chang. The rest of the Deck is AGPL-3.0 or later.
+
 ## Put it into an app
 
 In the page:

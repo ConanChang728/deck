@@ -39,7 +39,7 @@
   }
  ],
  "off_note": "No captions until you start it again.",
- "license": "AGPL-3.0",
+ "license": "Apache-2.0",
  "tested": [
   "E5-N (EEP-150N), Jetson Orin NX 16 GB"
  ],
@@ -97,7 +97,7 @@
  },
  "install": {
   "online": {
-   "code": {"git": "https://github.com/ConanChang728/meetbox.git", "commit": "4281349e6389f7ddf9b4ef8c281936159e0587f6"},
+   "code": {"git": "https://github.com/ConanChang728/meetbox.git", "commit": "3b7693bcf9eb3a267e553085dd22ed88457b95a2"},
    "files": [
     {"path": "models/gemma/gemma-4-E4B-it-Q4_0.gguf", "size": 4590807392, "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2", "url": "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf"},
     {"path": "models/gpu/Qwen3-ASR-0.6B-Q8_0.gguf", "size": 804749536, "sha256": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d", "url": "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf"},

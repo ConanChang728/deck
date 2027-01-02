@@ -1,4 +1,4 @@
-# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: AGPL-3.0-or-later
+# Deck - Copyright (C) 2026 Conan Chang - SPDX-License-Identifier: Apache-2.0
 """The figures behind the page Device (device-page.js): load over time, alerts, disks, settings. Python only, nothing to install.
 The Deck uses it, and an app in a container takes the folder shared/ along for a device without the Deck: see class Device and shared/README.md.
 What a container cannot see is left out (None), never shown wrong.
@@ -6,7 +6,7 @@ Read every second. The last hour is kept in memory (one point for 10 seconds), o
 import bisect, contextlib, fcntl, glob, json, os, pathlib, re, shutil, socket, sqlite3, struct, subprocess, threading, time, urllib.parse
 from .box import Lights, Sensors, board, read
 KEEP, KEYS = 7 * 86400, ("cpu", "gpu", "mem", "temp")
-LAN = {"enP7p1s0": "LAN 1", "enP8p1s0": "LAN 2"}  # as printed beside the sockets of the E5-N, same names as in NVS
+LAN = {"enP7p1s0": "LAN 1", "enP8p1s0": "LAN 2"}  # as printed beside the sockets of our box, same names as in NVS
 
 
 class Peaks:
