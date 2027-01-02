@@ -138,6 +138,10 @@ async def _():
     await p.until("document.querySelector('#led')&&document.querySelector('#more')"); ok(not await p.js("!!document.querySelector('[data-led]')")); await p.js("DP().setAttribute('leds','')"); await p.until("document.querySelector('[data-led=box0]')"); await p.js("document.querySelector('[data-led=box0]').click()"); await p.until("document.querySelector('#note').innerText=='The system LED is off'"); await p.js("document.querySelector('[data-led=box1]').click()"); await p.until("document.querySelector('#note').innerText=='The system LED is on'")
     await p.js("document.querySelector('#more').click()"); await p.until("document.querySelector('#allal .wa')&&location.hash=='#about'"); await p.js("DP().shadowRoot.querySelector('.back').click()"); await p.until("document.querySelector('#live .box')"); await p.js("document.getElementById('other').remove()")
 
+@step("The shared page is made a second time while the first still waits for the usage: the chart comes at once (found by NVS)")
+async def _():
+    await p.js("location.hash='about'"); await p.until("!DP()"); await p.js("""(()=>{const d=document.createElement('div');d.id='other';document.body.append(d);window.asked=0;const add=()=>{const e=document.createElement('device-page');e.fetch=async(u,o)=>{if(u.includes('usage')){window.asked++;await new Promise(f=>setTimeout(f,1200))}return fetch(u,o)};d.replaceChildren(e)};add();const p=DP().p;p.M.U=null;p.M.at={};window.asked=0;p.tick();setTimeout(add,300)})()"""); await asyncio.sleep(.6); await p.until("qa('#charts path').length>=3", 4); ok(await p.js("window.asked") == 1, "asked twice"); await p.js("document.getElementById('other').remove()")
+
 @step("Projects: Check GitHub, shared features")
 async def _(): await p.click("nav [data-go=projects]"); await p.until("document.querySelectorAll('#sh tr').length>10"); await p.click("#git"); await p.until("document.querySelector('#job').innerText=='Checked'", 20); ok("Missing" in await p.text("#sh")); await p.shot("projects")
 

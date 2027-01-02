@@ -25,7 +25,7 @@ dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;margin:0;f
 @container(max-width:826px){.two{grid-template-columns:minmax(0,1fr)}#charts{min-height:370px}}@container(max-width:1056px){.five{grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}.five>*{grid-column:span 2}.five>:nth-child(n+4){grid-column:span 3}}@container(max-width:560px){.al td:first-child,.al th:first-child{width:auto}}@container(max-width:528px){.five>*{grid-column:span 3!important;padding:14px}.five>:last-child{grid-column:span 6!important}.big{font-size:22px}}`;
 const E=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),n0=v=>v==null?'–':Math.round(v),store=(k,v)=>{try{if(v===undefined)return localStorage.getItem('device-'+k);localStorage.setItem('device-'+k,v)}catch{}};
 const KEPT={};/* by base: what was loaded last, so that a page opened again shows it at once */
-function make(host){const root=host.shadowRoot,$=i=>root.getElementById(i),M=KEPT[host.base]??={S:null,D:null,K:null,A:null,T:null,U:null,lost:0,at:{},hours:+store('hours')||24,ma:+(store('ma')??1)};
+function make(host){const root=host.shadowRoot,$=i=>root.getElementById(i),M=KEPT[host.base]??={S:null,D:null,K:null,A:null,T:null,U:null,lost:0,at:{},on:new Set(),hours:+store('hours')||24,ma:+(store('ma')??1)};
 const api=async(what,body)=>{const r=await(host.fetch||fetch)(`${host.base}/${what}`,body?{method:'POST',headers:{'content-type':'application/json','x-deck':'1'},body:JSON.stringify(body)}:{}),j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'The device does not answer');return j};
 /* each part is written only when it changed; the button that has the focus keeps it */
 const part=(i,h)=>{const e=$(i);if(!e||e.h===h)return;const f=e.contains(root.activeElement)&&root.activeElement,q=f&&(f.id?'#'+f.id:Object.entries(f.dataset).map(([a,b])=>`[data-${a}="${b}"]`).join(''));e.innerHTML=h;e.h=h;if(q)e.querySelector(q)?.focus({preventScroll:true})};
@@ -61,9 +61,10 @@ function alerts(all){const at=(t,o)=>new Date(t*1000).toLocaleString('en-GB',{ho
  return `${all?'':'<h2>System Alerts</h2>'}${n?`<div class="wrap"><table class="al"><tr><th>When</th><th>Alert</th></tr>${l.map(r=>`<tr><td>${when(r)}</td><td>${E(r.text)}</td></tr>`).join('')}</table></div>`:'<p class="hs good"><b>None so far</b></p>'}${all?`<p class="mut" style="margin-top:12px">Recorded since ${at(M.A.since,day)}, kept for 30 days.${n>=M.A.most?` These are the newest ${M.A.most}.`:''}${M.A.peaks?` The chip has counted ${M.A.peaks.toLocaleString('en-GB')} power peaks since the device was started.`:''}</p><h3>What is watched</h3><ul class="wa">${(M.A.watch||[]).map(x=>`<li>${x}</li>`).join('')}</ul>`:`<button id="more" data-view="alerts">More…${n>5?` (${n})`:''}</button>`}`}
 function disks(){return `<h2>What Fills the Disk</h2>${M.K?.disks?M.K.disks.map(d=>`<div class="dk"><div class="l"><b>${E(d.name)}</b><span>${d.free} GB free of ${d.total} GB</span></div><div class="segs" aria-hidden="true">${d.rows.map(([n,g],i)=>`<i style="width:${100*g/d.total}%;background:${dcol(n,i)}"></i>`).join('')}</div><ul class="dl">${d.rows.map(([n,g],i)=>`<li><i style="background:${dcol(n,i)}"></i><span>${E(n)}</span><b>${g} GB</b></li>`).join('')}</ul>${d.note?`<p class="mut">${E(d.note)}</p>`:''}</div>`).join(''):'<p class="mut">Counting…</p>'}`}
 
-async function use(){M.at.usage=Date.now();const h=M.hours,m=M.ma;try{const u=await api(`usage?hours=${h}&ma=${m}`);if(h==M.hours&&m==M.ma){M.U=u;useDraw()}}catch{}}
+async function use(){M.at.usage=Date.now();const h=M.hours,m=M.ma;try{const u=await api(`usage?hours=${h}&ma=${m}`);if(h==M.hours&&m==M.ma){M.U=u;M.on.forEach(v=>v.useDraw())}}catch{}}
+/* what was asked for by one element belongs to all that are on the page now: the one that asked may be gone (found by NVS, 2027-01-02) */
 /* asks again when the last answer is older than ms */
-const ask=(what,ms,then)=>{if(Date.now()-(M.at[what]||0)<ms)return;M.at[what]=Date.now();api(what).then(x=>{then(x);show()}).catch(()=>{})};
+const ask=(what,ms,then)=>{if(Date.now()-(M.at[what]||0)<ms)return;M.at[what]=Date.now();api(what).then(x=>{then(x);M.on.forEach(v=>v.show())}).catch(()=>{})};
 let nt;function say(text,bad){if(!host.dispatchEvent(new CustomEvent('notice',{detail:{text,bad:!!bad},bubbles:true,composed:true,cancelable:true})))return;const n=$('note');n.textContent=text;n.className=bad?'bad':'';n.hidden=false;clearTimeout(nt);nt=setTimeout(()=>n.hidden=true,7000)}
 function show(){if(host.view=='alerts'){if(M.A)part('allal',alerts(1));return}if(!$('ok'))return;
  if(M.S){part('ok',health());part('live',live());part('set',set())}part('about',M.T==null?'Looking at what this device can do…':E(M.T));if(M.A)part('alerts',alerts());$('disks').hidden=M.K?.disks?.length===0;part('disks',disks());if(!$('use').firstChild)useDraw()}
@@ -74,7 +75,7 @@ const click=async e=>{const b=e.target.closest('button');if(!b)return;const d=b.
  if(d.view!=null){if(host.dispatchEvent(new CustomEvent('view',{detail:d.view,bubbles:true,composed:true,cancelable:true}))){host.view=d.view;host.scrollIntoView()}}
  else if(d.hours){M.hours=+d.hours;store('hours',M.hours);root.querySelectorAll('[data-hours]').forEach(x=>x.setAttribute('aria-pressed',x==b));use()}
  else if(d.led){hold++;const which=d.led.slice(0,-1),on=d.led.endsWith('1');try{const l=await api('light',{which,on});hold++;M.S.lights=l;show();say(`The ${which=='box'?'system':'Wi-Fi'} LED is ${on?'on':'off'}`)}catch(x){say(x.message,1)}}};
-return{draw,tick,useDraw,click,M}}
+return{draw,tick,show,useDraw,click,M}}
 customElements.define('device-page',class extends HTMLElement{
  static observedAttributes=['view','leds','base'];
  constructor(){super();this.attachShadow({mode:'open'}).addEventListener('click',e=>this.p.click(e))}
@@ -82,6 +83,6 @@ customElements.define('device-page',class extends HTMLElement{
  get view(){return this.getAttribute('view')||''}set view(v){v?this.setAttribute('view',v):this.removeAttribute('view')}
  /* loads everything again now */
  refresh(){this.p.M.at={};this.p.tick()}
- connectedCallback(){this.p=make(this);this.p.draw();this.t=setInterval(()=>this.p.tick(),2000);this.seen=()=>this.p.tick();document.addEventListener('visibilitychange',this.seen);let w=0;this.o=new ResizeObserver(()=>{if(w&&w!=this.clientWidth)this.p.useDraw();w=this.clientWidth});this.o.observe(this)}
- disconnectedCallback(){clearInterval(this.t);document.removeEventListener('visibilitychange',this.seen);this.o.disconnect()}
- attributeChangedCallback(n,a,b){if(this.p&&this.isConnected&&a!==b){if(n=='base')this.p=make(this);this.p.draw()}}})})();
+ connectedCallback(){this.p=make(this);this.p.M.on.add(this.p);this.p.draw();this.t=setInterval(()=>this.p.tick(),2000);this.seen=()=>this.p.tick();document.addEventListener('visibilitychange',this.seen);let w=0;this.o=new ResizeObserver(()=>{if(w&&w!=this.clientWidth)this.p.useDraw();w=this.clientWidth});this.o.observe(this)}
+ disconnectedCallback(){this.p.M.on.delete(this.p);clearInterval(this.t);document.removeEventListener('visibilitychange',this.seen);this.o.disconnect()}
+ attributeChangedCallback(n,a,b){if(this.p&&this.isConnected&&a!==b){if(n=='base'){this.p.M.on.delete(this.p);this.p=make(this);this.p.M.on.add(this.p)}this.p.draw()}}})})();

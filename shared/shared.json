@@ -13,5 +13,5 @@
  {"name": "Sign-in", "text": "Accounts with a password", "find": {"nvs": [["setup/auth.py", "."]]}, "todo": {"meetbox": "Needed before other people can reach it on the network"}},
  {"name": "Backup of settings", "text": "Copy and restore", "find": {"nvs": [["setup/static/js/settings.js", "<button(?![^>]*disabled)[^>]*>Download backup"]]}, "todo": {"nvs": "Full backup is coming. Its page can copy only the profiles now", "meetbox": "Meetings have the Save Folder. Settings have no copy yet"}},
  {"name": "Specification on the device", "text": "Readable without internet", "find": {"meetbox": [["app/papers.py", "."]], "nvs": [["setup/papers.py", "."]]}},
- {"name": "Phone screen", "text": "Fits a phone", "find": {"meetbox": [["static/index.html", "max-width:600px"]]}, "todo": {"nvs": "Some pages are done. The rest is first in the roadmap"}},
+ {"name": "Phone screen", "text": "Fits a phone", "find": {"meetbox": [["static/index.html", "max-width:600px"]], "nvs": [["scripts/ui_test.py", "def t_phone_pages"]]}},
  {"name": "Click test", "text": "Presses every button by itself", "find": {"meetbox": [["tests/ui.sh", "."]], "nvs": [["scripts/ui_test.py", "."]]}}]
