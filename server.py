@@ -92,7 +92,7 @@ class Deck:
             for d in sorted(r.glob("*/app.json")):
                 try: a = App(d.parent); self.apps[a.id] = a
                 except (ValueError, KeyError, re.error) as e: print(f"app {d.parent.name} left out: {e}", flush=True)
-        self.order = sorted(self.apps.values(), key=lambda a: (a.j.get("order", 99), a.id)); self.dev = device.Device(DATA, lambda: [a.j["name"] for a in self.order if self.state(a) == "running"], self.parts, None, json.loads(E("DECK_STEPS", "[]")), lambda: self.summary()["text"], [*device.WATCH[:2], "System disk almost full, or a disk missing", *device.WATCH[3:], "Docker does not answer", "An app or a part of it does not work", "MeetBox runs without a microphone"])
+        self.order = sorted(self.apps.values(), key=lambda a: (a.j.get("order", 99), a.id)); self.dev = device.Device(DATA, lambda: [a.j["name"] for a in self.order if self.state(a) == "running"], self.parts, None, json.loads(E("DECK_STEPS", "[]")), lambda: self.summary()["text"], [*device.WATCH[:2], "System disk almost full, or a disk missing", *device.WATCH[3:], "Docker does not answer", "An app or a part of it does not work", "MeetBox runs without a USB microphone"])
         self.sensors, self.lights, self.usage = self.dev.sensors, self.dev.lights, self.dev.usage; self.dev.lights = Switch(self); self.docker, self.open, self.update = True, {}, {"newer": False, "busy": False, "error": ""}; self.build = run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"])[1] if (ROOT / ".git").exists() else ""
 
     # ---- what runs

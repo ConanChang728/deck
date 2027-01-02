@@ -82,7 +82,7 @@ def trouble(f):
     l = [] if f["docker"] else ["Docker does not answer, so no app can start"]
     l += [f"{n}: {names(b)} {'does' if len(b) == 1 else 'do'} not work" for n, b in f["bad"]]
     if f.get("unlinked"): l.append(f"NVIDIA's part for Docker is missing, so {names(f['unlinked'])} cannot start. In a terminal: ~/deck/scripts/setup-device")
-    if f["no_mic"]: l.append(f"{names(f['no_mic'])} is running, but no microphone is connected")
+    if f["no_mic"]: l.append(f"{names(f['no_mic'])} is running, but no USB microphone is connected")
     l += [f"The disk at {d} is missing" for d in f["lost"]]
     if f["disk_free"] < min(10, f["disk_total"] / 10): l.append(f"The system disk is almost full, {f['disk_free']} GB are free")
     if (f["mem"] or 0) >= 96: l.append(f"The memory is almost full, {round(f['mem'])} % are in use")

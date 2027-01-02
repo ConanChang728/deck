@@ -93,7 +93,7 @@ def look(ports=(), build=False):
 
 
 def size(f): return next((n for n in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128) if n >= f["ram"]), round(f["ram"]))  # Linux sees a bit less than is built in: 15.3 are 16 GB
-PARTS = (("cam", "cameras", "an ONVIF camera"), ("mic", "mic", "a microphone"), ("screen", "screen", "a screen"))
+PARTS = (("cam", "cameras", "an ONVIF camera"), ("mic", "mic", "a USB microphone"), ("screen", "screen", "a screen"))
 
 
 def fit(lim, f, installed=False):
@@ -165,7 +165,7 @@ def judge(name, lim, f, files, others=(), online=None, begun=False, script=None)
     W(f["lan"] > 0, "Network cable", f"Connected, {f['lan']} Mbit/s", "Not connected"); W(f["clock"], "Clock", "The time is right", "Not set by the internet yet")
     if lim.get("video"): W(len(f["disks"]) > 1, "Video disk", "Second disk found", "Only the system disk. Fine for a test, a second disk is better")
     if lim.get("cam"): n = f.get("cameras") or 0; W(n > 0, "ONVIF camera", f"{n} found", "None found on the network yet. You can add cameras later")
-    if lim.get("mic"): W(f["mic"], "Microphone", "Found", "None found. Plug one in before the first meeting")
+    if lim.get("mic"): W(f["mic"], "USB microphone", "Found", "None found. Plug one in before the first meeting")
     if lim.get("screen"): W(f["screen"], "Screen", "Connected", "None connected")
     return {"must": must, "more": more, "ok": all(x[0] != "no" for x in must)}
 

@@ -88,9 +88,9 @@ class T(unittest.TestCase):
 
     def test_summary(self):
         F = self.t / "facts.json"; f = json.loads(F.read_text()); g = lambda **k: (F.write_text(json.dumps(f | k)), self.get("/api/summary"))[1]
-        r = g(); self.assertEqual(r["text"], "This device is an NVIDIA Jetson Orin NX with 16 GB of memory, 8 processor cores and 100 GB of free storage. It runs JetPack 6.2. It is able to run New and Term, one at a time. However, some accessories have not been detected yet: a microphone for New, and an ONVIF camera for Term.")
-        self.assertTrue(r["apps"]["new"]["ok"]); self.assertIn("However, no microphone has been detected yet. You can install New now and connect it later. Do you want to continue?", r["apps"]["new"]["text"]); self.assertEqual(set(r["apps"]), {"new", "term"})
-        self.assertTrue(g(cameras=2, mic=True)["text"].endswith("An ONVIF camera and a microphone have been detected.")); self.assertTrue(g(cameras=2)["text"].endswith("However, no microphone has been detected yet, which New needs."))
+        r = g(); self.assertEqual(r["text"], "This device is an NVIDIA Jetson Orin NX with 16 GB of memory, 8 processor cores and 100 GB of free storage. It runs JetPack 6.2. It is able to run New and Term, one at a time. However, some accessories have not been detected yet: a USB microphone for New, and an ONVIF camera for Term.")
+        self.assertTrue(r["apps"]["new"]["ok"]); self.assertIn("However, no USB microphone has been detected yet. You can install New now and connect it later. Do you want to continue?", r["apps"]["new"]["text"]); self.assertEqual(set(r["apps"]), {"new", "term"})
+        self.assertTrue(g(cameras=2, mic=True)["text"].endswith("An ONVIF camera and a USB microphone have been detected.")); self.assertTrue(g(cameras=2)["text"].endswith("However, no USB microphone has been detected yet, which New needs."))
         r = g(ram=7.4, module="Jetson Orin Nano 8 GB", cameras=1); self.assertIn("Jetson Orin Nano with 8 GB of memory", r["text"]); self.assertTrue(r["text"].endswith("It is able to run Term. An ONVIF camera has been detected. It is unable to run New, which needs at least 16 GB of memory.")); self.assertFalse(r["apps"]["new"]["ok"])
         self.assertTrue(g(orin=False, module="Not a Jetson", l4t="")["text"].endswith("It is unable to run New and Term, which need an NVIDIA Jetson Orin.")); self.assertIn("40 GB of free storage", g(disk=20)["apps"]["new"]["text"])
 
@@ -151,7 +151,7 @@ print(json.dumps({k: d.answer(k, "hours=1&ma=1") for k in ("state", "summary", "
     def test_trouble_words(self):
         sys.path.insert(0, str(ROOT)); import check
         ok = {"docker": True, "bad": [], "no_mic": [], "lost": [], "disk_free": 50, "disk_total": 249, "mem": 88, "temp": 64}; t = lambda **k: check.trouble(ok | k); self.assertEqual(t(), []); self.assertEqual(t(mem=None, temp=None), [])
-        for k, v, s in (("bad", [("NVS", ["Recorder", "Search"])], "NVS: Recorder and Search do not work"), ("no_mic", ["MeetBox"], "MeetBox is running, but no microphone is connected"), ("lost", ["/media/x"], "The disk at /media/x is missing"), ("disk_free", 9, "The system disk is almost full, 9 GB are free"), ("mem", 97.2, "The memory is almost full, 97 % are in use"), ("temp", 86, "The device is too hot, 86 °C"), ("peaks", [(1, 1, None, [])], "The supply voltage was too low once in the last 10 minutes. Check the power adapter and its cable")): self.assertEqual(t(**{k: v}), [s])
+        for k, v, s in (("bad", [("NVS", ["Recorder", "Search"])], "NVS: Recorder and Search do not work"), ("no_mic", ["MeetBox"], "MeetBox is running, but no USB microphone is connected"), ("lost", ["/media/x"], "The disk at /media/x is missing"), ("disk_free", 9, "The system disk is almost full, 9 GB are free"), ("mem", 97.2, "The memory is almost full, 97 % are in use"), ("temp", 86, "The device is too hot, 86 °C"), ("peaks", [(1, 1, None, [])], "The supply voltage was too low once in the last 10 minutes. Check the power adapter and its cable")): self.assertEqual(t(**{k: v}), [s])
 
     def test_new_device_without_docker(self):
         """The owner's second device, 12-31: only the Deck from GitHub. The words say why, and it is not a fault."""
@@ -187,7 +187,7 @@ print(json.dumps({k: d.answer(k, "hours=1&ma=1") for k in ("state", "summary", "
         self.assertNotIn("scripts/x", self.req("/api/state")[1].decode())  # commands and folders are not told
 
     def test_install(self):
-        U, t = "/api/apps/new/", self.t; good = {"answers": {"admin": "bob", "password": "secret pw 1", "video": str(t / "v1")}}; r = self.get("/api/check/new"); self.assertTrue(r["ok"], r); self.assertEqual([x[1] for x in r["more"] if x[0] == "warn"], ["Microphone"]); self.assertEqual(len(r["ask"][2]["options"]), 2)
+        U, t = "/api/apps/new/", self.t; good = {"answers": {"admin": "bob", "password": "secret pw 1", "video": str(t / "v1")}}; r = self.get("/api/check/new"); self.assertTrue(r["ok"], r); self.assertEqual([x[1] for x in r["more"] if x[0] == "warn"], ["USB microphone"]); self.assertEqual(len(r["ask"][2]["options"]), 2)
         for k, v in (("password", "short"), ("admin", "Bob;x"), ("video", "/etc"), ("video", None)): c, e = self.post(U + "install", {"answers": good["answers"] | {k: v}}); self.assertEqual(c, 400, k)
         self.assertEqual(self.post(U + "install")[0], 400); self.assertEqual(self.post(U + "install", good)[0], 200); self.assertEqual(self.st()["new"], "installing"); self.assertEqual(self.post("/api/apps/one/start")[0], 409); seen = []
         while not (j := self.get("/api/state")["job"])["done"]: seen.append(j["pct"]); time.sleep(.05)
