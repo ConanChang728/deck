@@ -12,7 +12,9 @@
  "port": 7860,
  "scheme": "https",
  "dir": "~/Public/nanosam",
- "licence": "Not decided yet",
+ "license": "Not decided yet",
+ "license_text": "Its own code has no license yet. Its web page is a changed version of NVIDIA’s live-vlm-webui, Apache-2.0, copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. NVIDIA’s NanoOWL and NanoSAM, which it loads, are Apache-2.0 too.",
+ "license_links": [{"name": "Notice", "url": "https://github.com/ConanChang728/nanosam/blob/master/webui/NOTICE.txt"}, {"name": "NanoOWL", "url": "https://github.com/NVIDIA-AI-IOT/nanoowl"}, {"name": "NanoSAM", "url": "https://github.com/NVIDIA-AI-IOT/nanosam"}],
  "source": "https://github.com/ConanChang728/nanosam",
  "tested": [
   "Jetson Orin NX 16 GB, JetPack 6.2 (by its README)"

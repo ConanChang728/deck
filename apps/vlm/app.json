@@ -12,7 +12,9 @@
  "port": 8090,
  "scheme": "https",
  "dir": "~/em_vlm",
- "licence": "Apache-2.0",
+ "license": "Apache-2.0",
+ "license_text": "A changed version of NVIDIA’s live-vlm-webui. Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. The changes are under the same license and are listed in the notice. Ollama, the AI models and the other programs it loads have their own licenses.",
+ "license_links": [{"name": "License text", "url": "https://github.com/ConanChang728/em_vlm/blob/main/LICENSE"}, {"name": "Notice", "url": "https://github.com/ConanChang728/em_vlm/blob/main/NOTICE.txt"}, {"name": "Original", "url": "https://github.com/NVIDIA-AI-IOT/live-vlm-webui"}],
  "source": "https://github.com/ConanChang728/em_vlm",
  "tested": [
   "Jetson Orin, JetPack 6.2 (by its README)",

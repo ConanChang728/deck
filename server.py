@@ -213,7 +213,7 @@ class Deck:
             return 200, r | {"setup": False, "ask": [], "scripts": True}
         lim = a.j["limits"]; gb = self.files.size(i) / 1e9; net = None if gb else a.j["install"].get("online"); f = check.look(lim.get("ports", []), bool(net)) | {"peaks": self.usage.peaks.recent(86400)}; r = check.judge(a.j["name"], lim, f, gb, [o.j["name"] for o in self.order if o is not a and o.installed and self.up(o)], net, a.part.is_dir())
         r["setup"] = any(x[0] == "do" for x in r["must"]); r["ask"] = [q | ({"options": f["disks"]} if q.get("type") == "disk" else {}) for q in a.j["install"].get("ask", [])]
-        if net and net.get("licence"): r["ask"].append({"id": "licence", "type": "accept", "label": "I accept these licences", "links": net["licence"], "match": "yes", "hint": "needed to load these parts"})
+        if net and net.get("license"): r["ask"].append({"id": "license", "type": "accept", "label": "I accept these licenses", "links": net["license"], "match": "yes", "hint": "needed to load these parts"})
         return 200, r
 
     def put(self, i, answers):
@@ -327,16 +327,17 @@ class Deck:
         out, S = [], json.loads((ROOT / "shared/shared.json").read_text()); P = [a for a in self.order if a.dir and a.dir.is_dir()]; Q = [a for a in P if not a.cli]
         def one(d, name):
             g = lambda *c, sec=20: subprocess.run(["git", "-C", str(d), *c], capture_output=True, text=True, timeout=sec, env=os.environ | {"GIT_TERMINAL_PROMPT": "0"})
-            r = {"name": name, "commit": g("log", "-1", "--format=%cd, %s", "--date=format:%Y-%m-%d").stdout.strip()[:140], "changes": len(g("status", "--porcelain", "-uno").stdout.splitlines()), "licence": (d / "LICENSE").is_file()}
+            r = {"name": name, "commit": g("log", "-1", "--format=%cd, %s", "--date=format:%Y-%m-%d").stdout.strip()[:140], "changes": len(g("status", "--porcelain", "-uno").stdout.splitlines()), "license": (d / "LICENSE").is_file()}
             r["checked"] = not online or g("fetch", "-q", sec=60).returncode == 0; n = g("rev-list", "--left-right", "--count", "HEAD...@{u}"); r["ahead"], r["behind"] = map(int, n.stdout.split()) if n.returncode == 0 else (None, None); return r
         for d, n in [(a.dir, a.j["name"]) for a in P] + [(ROOT, CONF["name"])]:
             try: out.append(one(d, n))
-            except (OSError, subprocess.TimeoutExpired, ValueError): out.append({"name": n, "commit": "", "changes": 0, "licence": False, "checked": False, "ahead": None, "behind": None})
+            except (OSError, subprocess.TimeoutExpired, ValueError): out.append({"name": n, "commit": "", "changes": 0, "license": False, "checked": False, "ahead": None, "behind": None})
         def has(a, f):
             if a.id in f.get("not_for", {}): return {"s": "no need", "why": f["not_for"][a.id]}
             p = f["find"].get(a.id)
             return {"s": "yes" if p and any(re.search(x[1], read(a.dir / x[0]) or "") for x in p) else "missing", "why": f.get("todo", {}).get(a.id, "")}
-        return {"projects": out, "apps": [a.j["name"] for a in Q], "shared": [{"name": f["name"], "text": f["text"], "in": [has(a, f) for a in Q]} for f in S]}
+        def own(f): return {"s": "no need", "why": ""} if "deck" not in f["find"] else {"s": "yes" if any(re.search(x[1], read(ROOT / x[0]) or "") for x in f["find"]["deck"]) else "missing", "why": ""}  # the Deck itself: only what it should have too
+        return {"projects": out, "apps": [a.j["name"] for a in Q] + [CONF["name"]], "shared": [{"name": f["name"], "text": f["text"], "in": [has(a, f) for a in Q] + [own(f)]} for f in S]}
 
 
 deck: Deck = None
@@ -357,7 +358,7 @@ class Page(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p in ("/", "/index.html"): return self.send(200, (ROOT / "static/index.html").read_bytes(), TYPES[".html"])
         if p in ("/logo.svg", "/icon.svg"): return self.send(200, (ROOT / f"static{p}").read_bytes(), TYPES[".svg"], True)
-        if p == "/licence": return self.send(200, (ROOT / "LICENSE").read_bytes(), "text/plain; charset=utf-8", True)
+        if p in ("/license", "/readme"): return self.send(200, (ROOT / ("LICENSE" if p == "/license" else "README.md")).read_bytes(), "text/plain; charset=utf-8", True)
         if p == "/api/state": return self.send(200, deck.show())
         if p == "/api/summary": return self.send(200, deck.summary())
         if p == "/shared/device-page.js": return self.send(200, (ROOT / "shared/device-page.js").read_bytes(), "text/javascript; charset=utf-8")

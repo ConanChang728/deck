@@ -20,7 +20,7 @@ Goal: open source apps for Jetson Orin NX, one deck to run them, shared parts wr
 | 3 | Name, then the online repository of the deck | Done 2026-12-31: ConanChang728/deck, public |
 | 4 | VLM: left as it is, its page shows how to install and run it in a terminal | Built 2026-12-31. Owner starts its installer (password, 7 GB) |
 | 5 | NanoSAM: the same way. Its installer restarts Docker: quit NVS and MeetBox first | Built 2026-12-31, installer not tried here |
-| 6 | MeetBox open source: licence, Demo2 out of the git history, small image without the whole JetPack | Licence AGPL-3.0 since 2026-12-31. The rest is left |
+| 6 | MeetBox open source: license, Demo2 out of the git history, small image without the whole JetPack | License AGPL-3.0 since 2026-12-31. The rest is left |
 | 6b | Install on a new box: package, check, % bar, address .88 (owner, 12-30). The deck ends where the app opens in the browser | Built 2026-12-30, owner tests on a second box. Next package: "ready" only when the main parts work (`parts` in app.json), address for other devices, `scripts/make-package --customer` without private things. Open for a customer: images built from the clean copies, new NVS pictures |
 | 6c | "Install Scripts" instead of the one-click install (owner, 12-31): after the check the page shows one command and the single steps to copy | Built 2026-12-31 for MeetBox, VLM and NanoSAM. NVS when it is public. One-click install kept, switched off |
 | 7 | Sign-in for the deck, then other devices on the office network | When needed |

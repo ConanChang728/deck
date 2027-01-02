@@ -28,7 +28,7 @@
  "containers": "^(frigate$|mosquitto$|nvs-)",
  "health": "http://127.0.0.1/",
  "off_note": "Recording stops.",
- "licence": "AGPL-3.0",
+ "license": "AGPL-3.0",
  "source": "https://github.com/ConanChang728/nvs",
  "tested": [
   "E5-N (EEP-150N), Jetson Orin NX 16 GB"

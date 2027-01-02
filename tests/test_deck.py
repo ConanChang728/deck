@@ -97,6 +97,14 @@ class T(unittest.TestCase):
     def test_source_only_when_public(self):
         s = next(x for _ in range(100) if (x := {a["id"]: a["open"] for a in self.get("/api/state")["apps"]})["one"] or time.sleep(.1)); self.assertEqual([s["two"], s["three"]], [False, False])
 
+    def test_license_words(self):
+        """One spelling on every page (2027-01-02), and the links of a license part are whole."""
+        for f in (*ROOT.glob("apps/*/app.json"), ROOT / "static/index.html", ROOT / "shared/shared.json", ROOT / "README.md", ROOT / "server.py"): self.assertNotIn("licence", f.read_text().lower(), f)
+        for p, w in (("/license", b"AFFERO"), ("/readme", b"# Deck")): c, _, b = self.raw(p); self.assertEqual(c, 200); self.assertIn(w, b)
+        for f in ROOT.glob("apps/*/app.json"):
+            j = json.loads(f.read_text())
+            if "license_text" in j: self.assertTrue(all(x["url"].startswith("https://github.com/") for x in j["license_links"]), f)
+
     def test_no_box_in_words(self):
         for f in (*ROOT.glob("apps/*/app.json"), ROOT / "shared/shared.json", ROOT / "deck.json"): self.assertNotRegex(f.read_text(), r'(?i)"[^"]*(\b(this|the|a) box\b|\bbox LED)', f)
 
@@ -222,15 +230,15 @@ print(json.dumps({k: d.answer(k, "hours=1&ma=1") for k in ("state", "summary", "
 
     def test_online(self):
         """No folder: everything from its public place. The connection breaks, and nothing is loaded twice."""
-        t = self.t; (t / "package").rename(t / "package-away"); r = self.get("/api/check/new"); self.assertTrue(r["ok"], r); self.assertIn("45 to 120 minutes", next(x[2] for x in r["must"] if x[1] == "App files")); self.assertEqual(r["ask"][-1]["links"][0]["name"], "Maker's licence")
-        a = {"admin": "bob", "password": "12345678", "video": str(t / "v1")}; c, e = self.post("/api/apps/new/install", {"answers": a}); self.assertEqual(c, 400); self.assertIn("licences", e["error"]); (t / "web/model.cut").write_text("2"); (t / "pull.broken").touch(); self.assertEqual(self.post("/api/apps/new/install", {"answers": a | {"licence": "yes"}})[0], 200); seen, said = [], set()
+        t = self.t; (t / "package").rename(t / "package-away"); r = self.get("/api/check/new"); self.assertTrue(r["ok"], r); self.assertIn("45 to 120 minutes", next(x[2] for x in r["must"] if x[1] == "App files")); self.assertEqual(r["ask"][-1]["links"][0]["name"], "Maker's license")
+        a = {"admin": "bob", "password": "12345678", "video": str(t / "v1")}; c, e = self.post("/api/apps/new/install", {"answers": a}); self.assertEqual(c, 400); self.assertIn("licenses", e["error"]); (t / "web/model.cut").write_text("2"); (t / "pull.broken").touch(); self.assertEqual(self.post("/api/apps/new/install", {"answers": a | {"license": "yes"}})[0], 200); seen, said = [], set()
         while not (j := self.get("/api/state")["job"])["done"]: seen.append((j["step"], j["pct"])); said.add(j["detail"]); time.sleep(.05)
         self.assertTrue(j["ok"], j); self.assertEqual(seen, sorted(seen)); self.assertTrue(any("The connection was lost" in x for x in said), said); self.assertTrue(any("Building new-engine: 2 of 3" in x for x in said), said); self.assertEqual(j["steps"][2], "Build the app on this device")
         self.assertEqual([int(x) for x in (t / "asked").read_text().split()], [0, 1500000, 2250000]); self.assertEqual((t / "new/models/m").stat().st_size, 3_000_000); self.assertEqual(self.st()["new"], "running"); p = (t / "pulled").read_text(); self.assertEqual((p.count("fromImage=maker.example%2Fbase&tag=sha256%3A"), p.count("repo=maker.example%2Fbase&tag=1")), (2, 1)); b = (t / "built").read_text(); self.assertIn("--build-arg A=1", b); self.assertIn(f"-f {t}/new.part/engine/Dockerfile {t}/new.part/engine", b)
 
     def test_online_goes_on(self):
         """No internet: it waits. The deck is ended in the middle: the page offers to go on, with what is there. A fault in the build is told. Stop takes all of it away."""
-        t = self.t; (t / "package").rename(t / "package-away"); a = {"answers": {"admin": "bob", "password": "12345678", "video": str(t / "v1"), "licence": "yes"}}; F = t / "facts.json"; f = F.read_text(); new = lambda: next(x for x in self.get("/api/state")["apps"] if x["id"] == "new")
+        t = self.t; (t / "package").rename(t / "package-away"); a = {"answers": {"admin": "bob", "password": "12345678", "video": str(t / "v1"), "license": "yes"}}; F = t / "facts.json"; f = F.read_text(); new = lambda: next(x for x in self.get("/api/state")["apps"] if x["id"] == "new")
         def wait(c):
             for _ in range(150):
                 if c(j := self.get("/api/state")["job"]): return j
@@ -263,7 +271,7 @@ print(json.dumps({k: d.answer(k, "hours=1&ma=1") for k in ("state", "summary", "
         self.assertIsNone(re.search(f, "<button disabled>Download backup</button>")); self.assertTrue(re.search(f, '<button id="dl">Download backup</button>'))
 
     def test_projects(self):
-        r = self.get("/api/projects"); self.assertEqual(r["apps"], ["One", "Two"]); self.assertEqual({x["s"] for f in r["shared"] for x in f["in"]}, {"missing"})
+        r = self.get("/api/projects"); self.assertEqual(r["apps"], ["One", "Two", "Deck"]); self.assertEqual({x["s"] for f in r["shared"] for x in f["in"][:2]}, {"missing"}); self.assertEqual({f["name"]: f["in"][2]["s"] for f in r["shared"] if f["in"][2]["s"] != "no need"}, dict.fromkeys(("Same logo", "Device LEDs", "Device page", "About page", "License page", "Open source license", "Phone screen", "Click test"), "yes"))
 
 
 class Get(unittest.TestCase):
@@ -323,7 +331,7 @@ class Real(unittest.TestCase):
     def test_descriptions(self):
         for f in (ROOT / "apps").glob("*/app.json"):
             j = json.loads(f.read_text())
-            for k in ("name", "line", "about", "features", "color", "licence", "tested", "shots"): self.assertIn(k, j, f)
+            for k in ("name", "line", "about", "features", "color", "license", "tested", "shots"): self.assertIn(k, j, f)
             for s in j["shots"]: self.assertTrue((f.parent / s["file"]).is_file(), s)
             if "limits" in j:  # the card, the summary and the check say the same figures
                 self.assertTrue(j["needs"]["memory"].startswith(f"{j['limits']['ram']} GB")); self.assertTrue(j["needs"]["storage"].startswith(f"{j['limits']['disk']} GB"))

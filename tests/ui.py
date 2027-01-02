@@ -145,8 +145,12 @@ async def _():
 @step("Projects: Check GitHub, shared features")
 async def _(): await p.click("nav [data-go=projects]"); await p.until("document.querySelectorAll('#sh tr').length>10"); await p.click("#git"); await p.until("document.querySelector('#job').innerText=='Checked'", 20); ok("Missing" in await p.text("#sh")); await p.shot("projects")
 
-@step("About, with the licence")
-async def _(): await p.click("nav [data-go=about]"); await p.until("document.querySelector('a[href=\"/licence\"]')"); ok(await p.js("fetch('/licence').then(r=>r.text()).then(t=>t.includes('AFFERO'))"))
+@step("About: what it is, who can open it, the version; README and License have their own page and a way back")
+async def _():
+    await p.click("nav [data-go=about]"); await p.until("document.querySelector('#abt')"); t = await p.text(); ok(all(x in t for x in ("Use case", "Features", "Who Can Open It", "This version", "0.1.0")), t); ok(await p.js("(b=>b[0].offsetHeight==b[1].offsetHeight)(document.querySelectorAll('#abt>.box'))")); await p.shot("about")
+    await p.click("[data-go=license]"); await p.until("document.querySelector('.lic')?.textContent.includes('AFFERO')"); t = await p.text(); ok(all(x in t for x in ("Conan Chang", "without any warranty", "github.com/ConanChang728/deck", "Parts From Others", "Python", "NVIDIA")) and "Licence" not in t, t); ok(await p.js("document.querySelector('nav [data-go=about]').getAttribute('aria-current')=='page'"))
+    await p.shot("license"); await p.click("summary"); await asyncio.sleep(2.5); ok(await p.js("document.querySelector('details').open"), "the text closes by itself"); await p.shot("license-text"); await p.click(".back"); await p.until("document.querySelector('#abt')")
+    await p.click("[data-go=readme]"); await p.until("document.querySelector('.md h3')"); ok("One page for the apps" in await p.text(".md")); await p.shot("readme"); await p.click(".back"); await p.until("document.querySelector('#abt')")
 
 @step("From here on with the one-click install, which is switched off in deck.json")
 async def _(): global S; S.terminate(); S.wait(); S = serve("1"); await p.js("location.hash='apps'"); await p.until("S.deck.one_click", 15)
@@ -172,10 +176,10 @@ async def _():
     await p.js("document.querySelector('#q-password').value=document.querySelector('#q-password-2').value='12345678'"); await p.click("#put"); await p.until("document.querySelector('#pw')?.innerText.includes('could not open')"); (T / "pk.mode").write_text("closed"); await p.click("#pwa"); await p.until("document.querySelector('#pw').innerText.includes('was closed')"); ok("terminal" not in await p.text("#pw"), "a command as the normal way"); await p.shot("password"); await p.click("#way summary"); ok("scripts/setup-device" in await p.text("#pw")); subprocess.Popen(["sh", str(T / "ready")]); await p.until("!document.querySelector('#pw')&&document.querySelector('#page').innerText.includes('Loading Docker')"); ok(not await p.js("document.querySelector('[data-stop]')"), "Stop in the middle of the setup"); await p.until("document.querySelector('h1').innerText=='New is installed and ready'", 40)
     await p.click("[data-off=new]"); await p.until("document.querySelector('#ask').open"); await p.click("#ay"); await p.js("location.hash='apps'"); await p.until(is_("new", "off"), 15)
 
-@step("Install without a folder: the licences first, then it loads and builds by itself")
+@step("Install without a folder: the licenses first, then it loads and builds by itself")
 async def _():
-    (T / "new").rename(T / "new-2"); (T / "package").rename(T / "package-away"); await p.js("location.hash='install/new'"); await p.until("document.querySelector('#q-licence')", 15); t = await p.text(); ok("App files" in t and "45 to 120 minutes" in t and "Maker's licence" in t and "Install files" not in t, t); await p.js("document.querySelector('#q-licence').scrollIntoView()"); await p.shot("online-check")
-    await p.js("document.querySelector('#q-password').value=document.querySelector('#q-password-2').value='12345678'"); await p.click("#put"); await p.until("document.querySelector('#job').innerText.includes('accept the licences')"); (T / "web/model.off").touch(); await p.click("#q-licence"); await p.click("#put"); await p.until("document.querySelector('#page').innerText.includes('The connection was lost')"); (T / "web/model.off").unlink(); await p.until("document.querySelector('#page').innerText.includes('Building new-engine')", 15); await p.shot("online-building"); await p.until("document.querySelector('h1').innerText=='New is installed and ready'", 40)
+    (T / "new").rename(T / "new-2"); (T / "package").rename(T / "package-away"); await p.js("location.hash='install/new'"); await p.until("document.querySelector('#q-license')", 15); t = await p.text(); ok("App files" in t and "45 to 120 minutes" in t and "Maker's license" in t and "Install files" not in t, t); await p.js("document.querySelector('#q-license').scrollIntoView()"); await p.shot("online-check")
+    await p.js("document.querySelector('#q-password').value=document.querySelector('#q-password-2').value='12345678'"); await p.click("#put"); await p.until("document.querySelector('#job').innerText.includes('accept the licenses')"); (T / "web/model.off").touch(); await p.click("#q-license"); await p.click("#put"); await p.until("document.querySelector('#page').innerText.includes('The connection was lost')"); (T / "web/model.off").unlink(); await p.until("document.querySelector('#page').innerText.includes('Building new-engine')", 15); await p.shot("online-building"); await p.until("document.querySelector('h1').innerText=='New is installed and ready'", 40)
     (T / "package-away").rename(T / "package"); await p.click("[data-off=new]"); await p.until("document.querySelector('#ask').open"); await p.click("#ay"); await p.js("location.hash='apps'"); await p.until(is_("new", "off"), 15)
 
 @step("Install: the page opens but the recorder does not work: it says so, and not 'ready'")
@@ -195,7 +199,7 @@ async def _():
 @step("The banner stays; no sideways scrolling on a phone")
 async def _():
     await p.size(390, 700)
-    for h in ("apps", "app/one", "app/term", "install/new", "scripts/term", "device", "projects", "about"): await p.js(f"location.hash='{h}'"); await asyncio.sleep(.7); ok(await p.js("document.documentElement.scrollWidth<=innerWidth"), h + " scrolls sideways"); await p.js("scrollTo(0,9999)"); ok(await p.js("document.querySelector('#top').getBoundingClientRect().top==0")); await p.js("scrollTo(0,0)"); await p.shot("phone-" + h.replace("/", "-"))
+    for h in ("apps", "app/one", "app/term", "install/new", "scripts/term", "device", "projects", "about", "license", "readme"): await p.js(f"location.hash='{h}'"); await asyncio.sleep(.7); ok(await p.js("document.documentElement.scrollWidth<=innerWidth"), h + " scrolls sideways"); await p.js("scrollTo(0,9999)"); ok(await p.js("document.querySelector('#top').getBoundingClientRect().top==0")); await p.js("scrollTo(0,0)"); await p.shot("phone-" + h.replace("/", "-"))
     await p.size(1440, 900)
 
 @step("Update: the button is there only when there is something newer")

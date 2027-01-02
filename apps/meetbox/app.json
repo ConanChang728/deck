@@ -39,7 +39,7 @@
   }
  ],
  "off_note": "No captions until you start it again.",
- "licence": "AGPL-3.0",
+ "license": "AGPL-3.0",
  "tested": [
   "E5-N (EEP-150N), Jetson Orin NX 16 GB"
  ],
@@ -84,14 +84,14 @@
   "load": "11 GB",
   "time": "45 minutes to 2 hours",
   "images": ["meetbox-llama:v1.2.0", "meetbox-face:v2", "meetbox-app:latest"],
-  "all": {"title": "Everything with one command", "text": "It installs Docker, Docker Compose and NVIDIA's parts, loads the code and the AI models, builds MeetBox, makes its icon and starts it. It asks for the password of the device, and once for your yes to NVIDIA's licence. If it stops, paste the same line again: it goes on where it was.", "cmd": "wget -qO- https://conan.up.railway.app/app/meetbox.sh | bash", "other": "wget -qO- https://raw.githubusercontent.com/ConanChang728/meetbox/main/meetbox_install.sh | bash"},
+  "all": {"title": "Everything with one command", "text": "It installs Docker, Docker Compose and NVIDIA's parts, loads the code and the AI models, builds MeetBox, makes its icon and starts it. It asks for the password of the device, and once for your yes to NVIDIA's license. If it stops, paste the same line again: it goes on where it was.", "cmd": "wget -qO- https://conan.up.railway.app/app/meetbox.sh | bash", "other": "wget -qO- https://raw.githubusercontent.com/ConanChang728/meetbox/main/meetbox_install.sh | bash"},
   "steps": [
    {"title": "Get the device ready", "text": "Installs what MeetBox needs and a new device does not have: Docker, Docker Compose, Docker's builder, git and NVIDIA's part that connects Docker with the graphics chip. What is there already stays. It asks for the password of the device.", "cmd": "~/deck/scripts/setup-device build"},
    {"title": "Let this terminal use Docker", "text": "It counts for this terminal only, so do all next steps in the same one. Everywhere else it counts after you restart the device.", "cmd": "newgrp docker"},
    {"title": "Check Docker", "text": "Each line must answer with a version, the last one with the word nvidia. If one does not, do step 1 again.", "cmd": "docker version\ndocker compose version\ndocker buildx version\ndocker info | grep -o -m1 nvidia"},
    {"title": "Get MeetBox and make its settings file", "text": "Puts MeetBox into the folder meetbox. The last line lets only this device open the page. Leave it out for every device on your network: MeetBox has no password.", "cmd": "git clone https://github.com/ConanChang728/meetbox.git ~/meetbox\ncd ~/meetbox\ncp .env.example .env\nsed -i 's/^MB_HOST=.*/MB_HOST=127.0.0.1/' .env"},
    {"title": "Load the AI models", "text": "5.8 GB. If the connection breaks, run it again: it goes on where it was.", "cmd": "scripts/get-models"},
-   {"title": "Build MeetBox", "text": "The longest step. It loads 5.6 GB from NVIDIA, under NVIDIA's own licence, then builds the programs on this device.", "cmd": "docker compose build"},
+   {"title": "Build MeetBox", "text": "The longest step. It loads 5.6 GB from NVIDIA, under NVIDIA's own license, then builds the programs on this device.", "cmd": "docker compose build"},
    {"title": "Make the icon and start", "text": "Puts MeetBox on the desktop, starts it and opens its page.", "cmd": "scripts/install-launcher.sh\n~/.local/bin/meetbox start"}
   ]
  },
@@ -110,7 +110,7 @@
     {"image": "meetbox-face:v2", "dir": "face", "sec": 40},
     {"image": "meetbox-app:latest", "dir": ".", "target": "app", "sec": 60}
    ],
-   "licence": [{"name": "NVIDIA JetPack", "url": "https://docs.nvidia.com/jetson/jetpack/eula/index.html"}],
+   "license": [{"name": "NVIDIA JetPack", "url": "https://docs.nvidia.com/jetson/jetpack/eula/index.html"}],
    "disk": 40, "minutes": [45, 120]
   },
   "code": [["meetbox-app:latest", "/srv/app", "app"], ["meetbox-app:latest", "/srv/static", "static"]],
