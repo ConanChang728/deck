@@ -97,9 +97,11 @@ def trouble(f):
     if f["disk_free"] < min(10, f["disk_total"] / 10): l.append(f"The system disk is almost full, {f['disk_free']} GB are free")
     if (f["mem"] or 0) >= 96: l.append(f"The memory is almost full, {round(f['mem'])} % are in use")
     if (f["temp"] or 0) >= 85: l.append(f"The device is too hot, {round(f['temp'])} °C")
-    for k, n, w, apps in f.get("peaks") or []:
-        l.append((f"The supply voltage was too low {times(n)} in the last 10 minutes. Check the power adapter and its cable" if k == 1 else f"The power limit was reached {times(n)} in the last 10 minutes" + (f", up to {round(w)} W" if w else "")) + (f", while {names(apps)} ran" if apps else "") + ". The chip slows down for each of these moments")
-    return l
+    return l + power(f.get("peaks"))
+
+
+def power(l): return [peaks(k, n, w, apps, " in the last 10 minutes") + ". " + ("Check the power adapter and its cable" if k == 1 else "The chip slows down for each of these moments") for k, n, w, apps in l or []]
+def peaks(kind, n, watt, apps, when=""): return ("The supply voltage was too low " if kind == 1 else "The power limit was reached ") + times(n) + when + (f", up to {round(watt)} W" if watt and kind != 1 else "") + (f", while {names(apps)} ran" if apps else "")
 
 
 def times(n): return "once" if n == 1 else f"{n:,} times"

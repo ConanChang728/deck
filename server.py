@@ -136,7 +136,7 @@ class Deck:
                 if self.docker and t - asked > float(E("DECK_LINK", 60)): asked = t; r = subprocess.run(["docker", "info", "--format", "{{json .Runtimes}}"], capture_output=True, text=True, timeout=15); linked = r.returncode != 0 or "nvidia" in r.stdout
                 now = check.trouble({"docker": self.docker, "unlinked": [] if linked or not self.docker else [a.j["name"] for a in self.order if a.names and a.installed], "bad": [(a.j["name"], b) for a in old if self.ready(a) and (b := self.bad(a))] + [(a.j["name"], ["its page"]) for a in old if not self.ready(a)], "no_mic": [a.j["name"] for a in run if a.j.get("limits", {}).get("mic")] if not check.mic() else [],
                                      "lost": check.lost(), **{k: v for k, v in self.sensors.read().items() if k.startswith("disk_")}, **m})
-                kind = lambda s: re.sub(r"[\d.]+", "", s); was = {kind(s) for s in last}; self.trouble = [s for s in now if kind(s) in was]; last = now
+                kind = lambda s: re.sub(r"[\d.]+", "", s); was = {kind(s) for s in last}; self.trouble = [s for s in now if kind(s) in was]; last = now; p = check.power(m["peaks"]); self.usage.peaks.alerts.see([s for s in self.trouble if s not in p])
             except Exception as e: print("health:", type(e).__name__, e, flush=True)
             time.sleep(float(E("DECK_HEALTH", 10)))
 
@@ -354,7 +354,8 @@ class Page(BaseHTTPRequestHandler):
         if p == "/api/state": return self.send(200, deck.show())
         if p == "/api/summary": return self.send(200, deck.summary())
         if p == "/api/disks": return self.send(200, deck.disks.show())
-        if p == "/api/device": return self.send(200, device.settings() | {"peaks": deck.usage.peaks.report()})
+        if p == "/api/device": return self.send(200, device.settings())
+        if p == "/api/alerts": return self.send(200, deck.usage.peaks.alerts.report() | {"peaks": sum(deck.usage.peaks.count().values())})
         if p == "/api/usage":
             q = urllib.parse.parse_qs(self.path.partition("?")[2]); n = lambda k, d, ok: int(v) if (v := q.get(k, [d])[0]) in ok else None; h, ma = n("hours", "24", ("1", "24", "168")), n("ma", "0", ("0", "1", "2", "3", "6", "12", "24"))
             return self.send(400, {"error": "Not understood"}) if None in (h, ma) else self.send(200, deck.usage.report(h, ma))

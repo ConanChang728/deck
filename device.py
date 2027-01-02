@@ -2,7 +2,7 @@
 """The load of the device over time, and its settings, for the page Device. Python only, nothing to install.
 Read every second. The last hour is kept in memory (one point for 10 seconds), one average a minute on disk for 7 days."""
 import bisect, contextlib, glob, json, os, pathlib, re, shutil, socket, sqlite3, subprocess, threading, time
-from check import out
+from check import out, peaks
 from shared.box import read
 KEEP, KEYS = 7 * 86400, ("cpu", "gpu", "mem", "temp")
 LAN = {"enP7p1s0": "LAN 1", "enP8p1s0": "LAN 2"}  # as printed beside the sockets of the E5-N, same names as in NVS
@@ -12,10 +12,9 @@ class Peaks:
     """The chip counts each time the device needs more power than its limit; it slows down for that moment. It keeps no times, so the deck writes down when, how much and which app ran (the owner, 2027-01-02).
     Kinds as NVIDIA numbers them: 1 the supply voltage is too low, 2 the average and 3 the momentary power is too high."""
     def __init__(self, db):
-        d = os.environ.get("DECK_OC"); self.db, self.apps, self.old, self.watt = db, [], None, None; self.f = {k: f for k in (1, 2, 3) if (f := next(iter(glob.glob(f"{d or '/sys/class/hwmon/hwmon*'}/oc{k}_event_cnt")), ""))}
+        d = os.environ.get("DECK_OC"); self.alerts = Alerts(db); self.db, self.apps, self.old, self.watt = db, [], None, None; self.f = {k: f for k in (1, 2, 3) if (f := next(iter(glob.glob(f"{d or '/sys/class/hwmon/hwmon*'}/oc{k}_event_cnt")), ""))}
         with db() as d:
-            d.execute("CREATE TABLE IF NOT EXISTS peaks(ts INTEGER, kind INTEGER, n INTEGER, watt REAL, apps TEXT, PRIMARY KEY(ts, kind))")
-            if not d.execute("SELECT 1 FROM peaks WHERE kind=0").fetchone(): d.execute("INSERT INTO peaks VALUES(?,0,0,NULL,'')", (round(time.time()),))  # kind 0: since when it is written down
+            d.execute("CREATE TABLE IF NOT EXISTS peaks(ts INTEGER, kind INTEGER, n INTEGER, watt REAL, apps TEXT, PRIMARY KEY(ts, kind))"); d.execute("DELETE FROM peaks WHERE kind=0")
 
     def count(self): return {k: int(v) for k, f in self.f.items() if (v := read(f) or "").isdigit()}
 
@@ -24,18 +23,49 @@ class Peaks:
         new, old, t = self.count(), self.old, round(time.time()); w = max((x for x in (watt, self.watt) if x is not None), default=None); self.old, self.watt = new, watt
         rows = [(t, k, n - old[k], w, ", ".join(self.apps)) for k, n in new.items() if k in old and n > old[k]] if old else []
         if rows:
-            with self.db() as d: d.executemany("INSERT OR REPLACE INTO peaks VALUES(?,?,?,?,?)", rows); d.execute("DELETE FROM peaks WHERE kind>0 AND ts<?", (t - 30 * 86400,))
+            with self.db() as d: d.executemany("INSERT INTO peaks VALUES(?,?,?,?,?) ON CONFLICT(ts, kind) DO UPDATE SET n=n+excluded.n", rows); d.execute("DELETE FROM peaks WHERE ts<?", (t - 2 * 86400,)); [self.alerts.peak(d, *r) for r in rows]
 
     def recent(self, sec):
         """[(kind, how many, highest watt, apps)], or None when this device does not count them."""
         if not self.f: return None
-        with self.db() as d: return [(k, n, w, sorted({a for x in (s or "").split(", ") if (a := x)})) for k, n, w, s in d.execute("SELECT kind, SUM(n), MAX(watt), GROUP_CONCAT(apps, ', ') FROM peaks WHERE kind>0 AND ts>? GROUP BY kind ORDER BY kind", (time.time() - sec,))]
+        with self.db() as d: return [(k, n, w, sorted({a for x in (s or "").split(", ") if (a := x)})) for k, n, w, s in d.execute("SELECT kind, SUM(n), MAX(watt), GROUP_CONCAT(apps, ', ') FROM peaks WHERE ts>? GROUP BY kind ORDER BY kind", (time.time() - sec,))]
 
-    def report(self):
-        """One row for each hour, kind and apps, the newest first."""
-        if not self.f: return None
-        with self.db() as d: t = d.execute("SELECT ts FROM peaks WHERE kind=0").fetchone()[0]; l = d.execute("SELECT MIN(ts), MAX(ts), kind, SUM(n), MAX(watt), apps FROM peaks WHERE kind>0 GROUP BY ts/3600, kind, apps ORDER BY MAX(ts) DESC LIMIT 8").fetchall()
-        return {"since": max(t, round(time.time() - 30 * 86400)), "total": sum(self.count().values()), "rows": [dict(zip(("from", "to", "kind", "n", "watt", "apps"), r)) for r in l]}
+
+class Alerts:
+    """Every alert of the device with its times, kept for 30 days (the owner, 2027-01-02). The same one again within 10 minutes goes on in its old row."""
+    GAP = 600
+    def __init__(self, db):
+        self.db, self.on = db, {}
+        with db() as d:
+            d.execute("CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, start INTEGER, end INTEGER, kind TEXT, text TEXT, n INTEGER, watt REAL, apps TEXT)")
+            if not d.execute("SELECT 1 FROM alerts WHERE kind='begin'").fetchone(): d.execute("INSERT INTO alerts(start,end,kind) VALUES(?,?,'begin')", (round(time.time()),) * 2)
+
+    def find(self, d, t, kind, apps=""): return d.execute("SELECT id, n, watt FROM alerts WHERE kind=? AND apps=? AND end>? ORDER BY end DESC LIMIT 1", (kind, apps, t - self.GAP)).fetchone()
+
+    def add(self, d, t, kind, text, n=0, watt=None, apps=""):
+        d.execute("DELETE FROM alerts WHERE kind!='begin' AND end<?", (t - 30 * 86400,)); return d.execute("INSERT INTO alerts(start,end,kind,text,n,watt,apps) VALUES(?,?,?,?,?,?,?)", (t, t, kind, text, n, watt, apps)).lastrowid
+
+    def see(self, now):
+        """now: the sentences that are true at this moment. The end is written once a minute, so it is right also after a power cut."""
+        t, kinds = round(time.time()), {re.sub(r"[\d.,]+", "", s): s for s in now}
+        if not kinds and not self.on: return
+        new = [k for k in kinds if k not in self.on]; gone = [k for k in self.on if k not in kinds]; late = [k for k, (_, e) in self.on.items() if k in kinds and t - e >= 60]
+        if new or gone or late:
+            with self.db() as d:
+                for k in new: r = self.find(d, t, k); self.on[k] = (r[0] if r else self.add(d, t, k, kinds[k]), t)
+                for k in new + gone + late: d.execute("UPDATE alerts SET end=? WHERE id=?", (t, self.on[k][0])); self.on[k] = (self.on[k][0], t)
+            for k in gone: del self.on[k]
+
+    def peak(self, d, t, kind, n, watt, apps):
+        r = self.find(d, t, f"power{kind}", apps)
+        if r: d.execute("UPDATE alerts SET end=?, n=?, watt=? WHERE id=?", (t, r[1] + n, max((x for x in (r[2], watt) if x is not None), default=None), r[0]))
+        else: self.add(d, t, f"power{kind}", "", n, watt, apps)
+
+    def report(self, most=300):
+        t = time.time(); on = {i for i, _ in list(self.on.values())}
+        with self.db() as d: since = d.execute("SELECT start FROM alerts WHERE kind='begin'").fetchone()[0]; l = d.execute("SELECT id, start, end, kind, text, n, watt, apps FROM alerts WHERE kind!='begin' ORDER BY end DESC, start DESC LIMIT ?", (most,)).fetchall()
+        rows = [{"from": a, "to": b, "now": b > t - self.GAP if k.startswith("power") else i in on, "text": peaks(int(k[5:]), n, w, x.split(", ") if x else []) if k.startswith("power") else s} for i, a, b, k, s, n, w, x in l]
+        return {"since": max(since, round(t - 30 * 86400)), "rows": sorted(rows, key=lambda r: not r["now"]), "most": most}
 
 
 def mean(v): v = [x for x in v if x is not None]; return round(sum(v) / len(v), 1) if v else None
