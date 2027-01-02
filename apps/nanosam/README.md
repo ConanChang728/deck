@@ -103,3 +103,9 @@ cd ~/Public/jetson-containers
 - At the show, swap `--video /data/test.mp4` for a real camera: `--camera 0`.
 
 See `CLAUDE.md` for the detailed build log, gotchas, and the roadmap (NanoSAM masks → AOI logic).
+
+## License
+Apache License 2.0, see [LICENSE](LICENSE). Copyright (c) 2026 Conan Chang. The web UI in `webui/` is a
+changed version of NVIDIA's live-vlm-webui, Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES, under the
+same license, see [webui/NOTICE.txt](webui/NOTICE.txt). NanoOWL, NanoSAM and the other programs and models
+that the scripts load keep their own licenses.

@@ -4,7 +4,7 @@ A web interface for real-time Vision Language Model (VLM) analysis on NVIDIA
 Jetson devices. Point it at a webcam, an RTSP IP camera, or local images and
 videos, and a local Ollama vision model describes what it sees.
 
-This is a modified version of NVIDIA's
+This is Conan Chang's modified version of NVIDIA's
 [live-vlm-webui](https://github.com/nvidia-ai-iot/live-vlm-webui).
 **Install it with the steps below, not with NVIDIA's pip or Docker
 instructions.** NVIDIA's original README is kept in
